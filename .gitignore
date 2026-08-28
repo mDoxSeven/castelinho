@@ -1,0 +1,43 @@
+# dependências e artefatos gerados
+node_modules/
+dist/
+out/
+build/
+release/
+.vite/
+*.tsbuildinfo
+*.log
+.DS_Store
+Thumbs.db
+
+# o ícone é fonte do instalador, não saída de build
+!apps/desktop/build/
+!apps/desktop/build/icon.png
+
+# configurações locais de IDE/agentes
+.claude/
+.idea/
+.vscode/
+
+# dados locais / bancos SQLite de desenvolvimento
+apps/desktop/data/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# saída de testes
+test-results/
+playwright-report/
+coverage/
+apps/desktop/e2e/_debug-*.png
+
+.env
+.env.local
+.env.*.local
+
+# certificados e credenciais de assinatura
+*.pfx
+*.p12
+*.pem
+*.key

@@ -1,0 +1,31 @@
+name: Relatar problema
+description: Informe um erro reproduzível no Castelinho PDV
+title: "[Bug]: "
+labels: [bug]
+body:
+  - type: textarea
+    id: descricao
+    attributes:
+      label: Descrição
+      description: O que aconteceu e o que você esperava?
+    validations:
+      required: true
+  - type: textarea
+    id: passos
+    attributes:
+      label: Como reproduzir
+      placeholder: Liste os passos, sem incluir dados pessoais ou credenciais.
+    validations:
+      required: true
+  - type: input
+    id: versao
+    attributes:
+      label: Versão e ambiente
+      placeholder: Ex. 0.1.0, Windows 11
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs ou capturas
+      description: Remova PINs, dados de clientes e endereços de rede antes de anexar.

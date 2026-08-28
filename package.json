@@ -1,0 +1,27 @@
+{
+  "name": "castelinho",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Castelinho PDV — sistema de comandas e pedidos da Pizzaria Castelinho",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "setup": "npm run build:packages && npm run fetch:binaries -w apps/desktop && npm run rebuild:native",
+    "rebuild:native": "electron-rebuild -f -o better-sqlite3 --module-dir apps/desktop -v 36.9.5",
+    "build:packages": "npm run build -w packages/shared && npm run build -w packages/core && npm run build -w packages/printing && npm run build -w packages/realtime && npm run build -w packages/db",
+    "dev": "npm run build:packages && npm run build -w apps/display && npm run dev -w apps/desktop",
+    "build": "npm run build:packages && npm run build -w apps/display && npm run build -w apps/desktop",
+    "test": "npm run build:packages && npm run test -w packages/shared && npm run test -w packages/core && npm run test -w packages/printing && npm run test -w packages/realtime && npm run test -w packages/db",
+    "test:e2e": "npm run build && npm run test:e2e -w apps/desktop",
+    "simular:pedidos": "npm run build:packages && npm run simular -w packages/db"
+  },
+  "devDependencies": {
+    "@electron/rebuild": "^3.7.1",
+    "typescript": "^5.6.3"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

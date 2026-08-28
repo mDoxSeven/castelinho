@@ -1,0 +1,82 @@
+{
+  "name": "@castelinho/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Sistema de comandas e pedidos da Pizzaria Castelinho",
+  "author": "Pizzaria Castelinho",
+  "main": "./out/main/index.js",
+  "scripts": {
+    "dev": "node scripts/with-electron-gui-env.js electron-vite dev",
+    "build": "electron-vite build",
+    "start": "node scripts/with-electron-gui-env.js electron-vite preview",
+    "test:e2e": "node scripts/with-electron-gui-env.js playwright test",
+    "typecheck": "tsc -b --noEmit",
+    "fetch:binaries": "node -e \"require(require.resolve('electron/install.js'));require(require.resolve('esbuild/install.js'))\"",
+    "dist": "npm run build && electron-builder --win",
+    "dist:dir": "npm run build && electron-builder --win --dir"
+  },
+  "dependencies": {
+    "@castelinho/core": "0.1.0",
+    "@castelinho/db": "0.1.0",
+    "@castelinho/printing": "0.1.0",
+    "@castelinho/realtime": "0.1.0",
+    "@castelinho/shared": "0.1.0",
+    "@fastify/cors": "^10.0.1",
+    "@fastify/static": "^8.0.2",
+    "bonjour-service": "^1.4.4",
+    "electron-log": "^5.4.4",
+    "fastify": "^5.0.0",
+    "qrcode": "^1.5.4",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "zustand": "^5.0.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.48.2",
+    "@types/qrcode": "^1.5.6",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.3",
+    "autoprefixer": "^10.4.20",
+    "electron": "36.9.5",
+    "electron-builder": "^25.1.8",
+    "electron-vite": "^2.3.0",
+    "postcss": "^8.4.47",
+    "tailwindcss": "^3.4.14",
+    "typescript": "^5.6.3",
+    "vite": "^5.4.11"
+  },
+  "build": {
+    "appId": "com.castelinho.pdv",
+    "productName": "Castelinho PDV",
+    "copyright": "Copyright (C) Pizzaria Castelinho",
+    "npmRebuild": false,
+    "asar": false,
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "out/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        }
+      ],
+      "icon": "build/icon.png",
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Castelinho PDV"
+    }
+  }
+}

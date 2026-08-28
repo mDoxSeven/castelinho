@@ -1,0 +1,23 @@
+{
+  "name": "@castelinho/db",
+  "version": "0.1.0",
+  "private": true,
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "cross-env ELECTRON_RUN_AS_NODE=1 electron ../../node_modules/vitest/vitest.mjs run",
+    "simular": "cross-env ELECTRON_RUN_AS_NODE=1 electron scripts/simular-pedidos.js"
+  },
+  "dependencies": {
+    "@castelinho/core": "0.1.0",
+    "@castelinho/shared": "0.1.0",
+    "better-sqlite3": "^11.3.0"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.11",
+    "cross-env": "^7.0.3",
+    "typescript": "^5.6.3",
+    "vitest": "^2.1.4"
+  }
+}
