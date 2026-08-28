@@ -28,14 +28,14 @@
     "fastify": "^5.0.0",
     "qrcode": "^1.5.4",
     "react": "^18.3.1",
-    "react-dom": "^18.3.1",
+    "react-dom": "^19.2.8",
     "zustand": "^5.0.1"
   },
   "devDependencies": {
     "@playwright/test": "^1.48.2",
     "@types/qrcode": "^1.5.6",
     "@types/react": "^18.3.12",
-    "@types/react-dom": "^18.3.1",
+    "@types/react-dom": "^19.2.5",
     "@vitejs/plugin-react": "^4.3.3",
     "autoprefixer": "^10.4.20",
     "electron": "36.9.5",
