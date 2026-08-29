@@ -60,6 +60,12 @@
       "out/**/*",
       "package.json"
     ],
+    "extraResources": [
+      {
+        "from": "../display/dist",
+        "to": "display/dist"
+      }
+    ],
     "win": {
       "target": [
         {

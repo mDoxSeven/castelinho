@@ -119,7 +119,8 @@ npm run dist:dir    # só a pasta descompactada (dist/win-unpacked/), mais rápi
 
 Gera `Castelinho PDV Setup <versão>.exe` — instalador NSIS com atalho na
 área de trabalho, entrada no menu Iniciar e opção de escolher a pasta de
-instalação. Ele sai **sem assinatura digital** (nenhum certificado de code
+instalação. O pacote inclui também o display web usado pelo KDS, painel de
+senhas, QR de mesa e tablet do garçom. Ele sai **sem assinatura digital** (nenhum certificado de code
 signing está configurado neste repositório); o Windows/SmartScreen vai
 avisar "editor desconhecido" ao instalar, o que é esperado. Pra assinar de
 verdade antes de distribuir:
