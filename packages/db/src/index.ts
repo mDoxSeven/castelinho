@@ -2,8 +2,8 @@ import type BetterSqlite3 from "better-sqlite3";
 
 export { openDatabase, type OpenDatabaseOptions } from "./database";
 export { runMigrations } from "./migrate";
-export { autenticarPorPin, buscarUsuarioPorId } from "./repositories/auth";
-export { buscarMesaPorId, listarMesas } from "./repositories/mesas";
+export { autenticarPorPin, buscarUsuarioPorId, alterarPinUsuario, listarUsuarios, criarUsuario, definirUsuarioAtivo } from "./repositories/auth";
+export { buscarMesaPorId, listarMesas, liberarMesa } from "./repositories/mesas";
 export {
   buscarCardapio,
   atualizarPrecoSabor,
@@ -20,6 +20,8 @@ export {
   criarBorda,
   criarAdicional,
   criarTamanho,
+  atualizarTamanho,
+  editarItemCardapio,
   definirDisponibilidadeHoje,
   type AtualizarPrecoSaborInput,
   type AtualizarPrecoProdutoInput,
@@ -45,6 +47,8 @@ export {
   adicionarItemPizza,
   adicionarItemProduto,
   cancelarItem,
+  cancelarComanda,
+  definirBebidaPromocional,
   atualizarStatusItem,
   buscarItemPorId,
   buscarComandaComItens,
@@ -77,7 +81,7 @@ export {
   calcularResumoVendasCaixa,
   fecharCaixa,
 } from "./repositories/caixa";
-export { criarBackup } from "./backup";
+export { criarBackup, validarArquivoBackup } from "./backup";
 export { listarFilaDeEntregas } from "./repositories/entregas";
 export { buscarPedidoDeSempre } from "./repositories/pedidoDeSempre";
 export { sugerirUpsellParaComanda } from "./repositories/upsell";
@@ -142,3 +146,10 @@ export {
   resumoFinanceiro,
 } from "./repositories/financeiro";
 export type SqliteDatabase = BetterSqlite3.Database;
+
+export { relatorioDiario } from "./repositories/relatorios";
+export { aplicarCardapioCastelinho, precisaAtualizarCardapioCastelinho } from "./cardapioCastelinho";
+
+export { configurarPedido, listarDeliveryEmAndamento } from "./repositories/comandas";
+
+export { vincularClienteDelivery } from "./repositories/comandas";

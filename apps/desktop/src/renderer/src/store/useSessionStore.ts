@@ -5,7 +5,8 @@ interface SessionState {
   usuario: Usuario | null;
   carregando: boolean;
   erro: string | null;
-  login: (pin: string) => Promise<boolean>;
+  precisaTrocarPin: boolean;
+  login: (pin: string, novoPin?: string) => Promise<boolean>;
   logout: () => Promise<void>;
   restaurarSessao: () => Promise<void>;
 }
@@ -14,15 +15,25 @@ export const useSessionStore = create<SessionState>((set) => ({
   usuario: null,
   carregando: false,
   erro: null,
+  precisaTrocarPin: false,
 
-  async login(pin) {
+  async login(pin, novoPin) {
     set({ carregando: true, erro: null });
-    const resultado = await window.castelinho.auth.login(pin);
-    if (resultado.ok && resultado.usuario) {
-      set({ usuario: resultado.usuario, carregando: false, erro: null });
-      return true;
+    try {
+      const resultado = await window.castelinho.auth.login(pin, novoPin);
+      if (resultado.ok && resultado.usuario) {
+        set({ usuario: resultado.usuario, precisaTrocarPin: false, erro: null });
+        return true;
+      }
+      set({
+        precisaTrocarPin: resultado.precisaTrocarPin ?? false,
+        erro: resultado.mensagem ?? (resultado.precisaTrocarPin ? null : "Não foi possível entrar."),
+      });
+    } catch {
+      set({ erro: "Não foi possível entrar. Tente novamente." });
+    } finally {
+      set({ carregando: false });
     }
-    set({ carregando: false, erro: resultado.mensagem ?? "Não foi possível entrar." });
     return false;
   },
 

@@ -272,6 +272,11 @@ describe("baixa automática de estoque ao vender (seção 5.7)", () => {
     });
     expect(estoqueAtual(db, mussarelaId)).toBe(5000 - 200);
 
+    salvarFichaTecnica(db, {
+      entidadeTipo: "sabor",
+      entidadeId: idDoSabor(db, "Mussarela"),
+      itens: [{ insumoId: mussarelaId, quantidade: 250 }],
+    }, usuarioId);
     cancelarItem(db, item.id, "cliente desistiu", usuarioId);
     expect(estoqueAtual(db, mussarelaId)).toBe(5000);
     expect(estoqueAtual(db, molhoId)).toBe(3000);

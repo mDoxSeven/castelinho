@@ -1,6 +1,16 @@
 # Castelinho PDV
 
-[Documentação](docs/README.md) · [Manual de operação](docs/MANUAL-OPERACAO.md) · [Hardware](docs/HARDWARE.md) · [Como contribuir](CONTRIBUTING.md) · [Segurança](SECURITY.md)
+Atualização atual: [0.4.10 — refrigerante de cortesia por pizza](docs/ATUALIZACAO-0.4.10.md).
+
+## Atualização 0.3.2
+
+Endereço na nota da cozinha somente para pedidos de entrega. Veja [as mudanças e a instalação](docs/ATUALIZACAO-0.3.2.md).
+
+## Atualização 0.3.1
+
+Comprovante do delivery com endereço na mesma via da logo, valores e Pix; nota do entregador com valor destacado e QR Code Pix. Veja [as mudanças e a instalação](docs/ATUALIZACAO-0.3.1.md).
+
+[Documentação](docs/README.md) · [Instalação e dúvidas](docs/MANUAL-INSTALACAO-E-DUVIDAS.html) · [Manual de operação](docs/MANUAL-OPERACAO.md) · [Hardware](docs/HARDWARE.md) · [Como contribuir](CONTRIBUTING.md) · [Segurança](SECURITY.md)
 
 Sistema de comandas e pedidos da Pizzaria Castelinho — desktop, 100% local (offline-first), com integração em rede local para TV (cozinha/senhas), tablets e impressoras.
 
@@ -21,6 +31,10 @@ Sistema de comandas e pedidos da Pizzaria Castelinho — desktop, 100% local (of
 **Gestão de estoque e resultado:** bebidas cadastradas no cardápio são vinculadas automaticamente ao estoque (uma unidade baixada por venda), com entrada de mercadoria, custo médio, histórico datado e relatório separado de bebidas. O relatório financeiro reúne vendas, custo das mercadorias vendidas, lucro bruto/líquido, margens e lucro médio por comanda; pagamentos e descontos de funcionários podem ser lançados por competência e entram no resultado líquido.
 
 **Empacotamento (Fase 10):** backup automático (ao abrir, a cada 30 min e no fechamento de caixa, com pasta secundária opcional em rede/pendrive), logs rotativos com nível configurável, opção de iniciar com o Windows, instalador `.exe` via `electron-builder`/NSIS e script de simulação de pedidos históricos pra a base já vir com dados no primeiro uso.
+
+## Atualização 0.3.0
+
+Relatório diário detalhado por tamanho e produto, correções do terminal do garçom em celulares HTTP, aviso de novos pedidos no computador e liberação de mesa sem apagar consumo. Veja [o que mudou e como atualizar](docs/ATUALIZACAO-0.3.0.md).
 
 ## Painéis web (TV, tablet e celular)
 
@@ -82,7 +96,13 @@ npm run dev
 
 Abre a janela do Electron com hot-reload do renderer. Na primeira execução, o banco SQLite é criado em `%APPDATA%\Castelinho PDV\castelinho.db`, migrations são aplicadas e o catálogo de exemplo é semeado automaticamente (idempotente — só roda se a tabela `usuarios` estiver vazia).
 
-### Login de teste (Fase 1 — troque antes de usar em produção)
+### Primeiro acesso e equipe
+
+O PDV solicita um PIN pessoal de seis dígitos ao entrar com uma conta de demonstração.
+No menu **Equipe**, um administrador pode cadastrar operadores, redefinir PINs e
+desativar contas de exemplo que não serão usadas. Garçom e cozinha entram pelo
+navegador com o PIN pessoal. Após atualizar uma instalação antiga, reimprima as
+fichas das mesas para usar os QR codes assinados.
 
 | Perfil | PIN |
 |---|---|
@@ -117,7 +137,7 @@ npm run dist        # builda e gera o instalador NSIS em apps/desktop/dist/
 npm run dist:dir    # só a pasta descompactada (dist/win-unpacked/), mais rápido pra testar
 ```
 
-Gera `Castelinho PDV Setup <versão>.exe` — instalador NSIS com atalho na
+Gera `Castelinho-PDV-Instalador-<versão>-x64.exe` — instalador NSIS com atalho na
 área de trabalho, entrada no menu Iniciar e opção de escolher a pasta de
 instalação. O pacote inclui também o display web usado pelo KDS, painel de
 senhas, QR de mesa e tablet do garçom. Ele sai **sem assinatura digital** (nenhum certificado de code

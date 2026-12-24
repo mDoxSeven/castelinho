@@ -1,7 +1,7 @@
 import { BrowserWindow, app, dialog, shell } from "electron";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, statSync, unlinkSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, renameSync, statSync, unlinkSync } from "node:fs";
 import { basename, join } from "node:path";
-import { criarBackup, definirPastaBackupSecundaria, lerPastaBackupSecundaria } from "@castelinho/db";
+import { criarBackup, definirPastaBackupSecundaria, lerPastaBackupSecundaria, validarArquivoBackup } from "@castelinho/db";
 import type { BackupInfo } from "@castelinho/shared";
 import { closeDatabase, getDatabase, getDatabasePath } from "./db";
 
@@ -103,24 +103,32 @@ export async function escolherPastaBackupSecundaria(usuarioId: number): Promise<
  */
 export function restaurarBackup(nomeArquivo: string): void {
   const pasta = pastaBackups();
+  if (typeof nomeArquivo !== "string" || basename(nomeArquivo) !== nomeArquivo ||
+      !/^castelinho-(?:antes-de-restaurar-)?\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z\.db$/.test(nomeArquivo)) {
+    throw new Error("Selecione um arquivo da lista de backups.");
+  }
   const origem = join(pasta, nomeArquivo);
-  if (!existsSync(origem)) {
+  if (!existsSync(origem) || !lstatSync(origem).isFile()) {
     throw new Error("Arquivo de backup não encontrado.");
   }
+  validarArquivoBackup(origem);
 
   const dbPath = getDatabasePath();
   criarBackup(getDatabase(), join(pasta, nomeArquivoBackup(PREFIXO_SEGURANCA)));
   rotacionarBackups();
-
-  closeDatabase();
+  const temporario = `${dbPath}.restauracao-${process.pid}`;
   try {
-    for (const sufixo of ["", "-wal", "-shm"]) {
+    copyFileSync(origem, temporario);
+    const [checkpoint] = getDatabase().pragma("wal_checkpoint(TRUNCATE)") as Array<{ busy: number }>;
+    if (checkpoint?.busy) throw new Error("O banco está ocupado. Tente restaurar novamente.");
+    closeDatabase();
+    for (const sufixo of ["-wal", "-shm"]) {
       const arquivo = `${dbPath}${sufixo}`;
       if (existsSync(arquivo)) unlinkSync(arquivo);
     }
-    copyFileSync(origem, dbPath);
+    renameSync(temporario, dbPath);
   } catch (err) {
-    // Reabre o que der pra reabrir — o estado anterior está intacto no backup de segurança feito acima.
+    if (existsSync(temporario)) unlinkSync(temporario);
     getDatabase();
     throw err;
   }

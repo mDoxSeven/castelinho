@@ -1,3 +1,4 @@
+import AtalhosDaTela from "../components/AtalhosDaTela";
 import { useEffect, useState } from "react";
 import type {
   Cardapio,
@@ -9,7 +10,7 @@ import type {
   StatusInsumo,
   UnidadeInsumo,
 } from "@castelinho/shared";
-import { UNIDADES_INSUMO } from "@castelinho/shared";
+import { UNIDADES_INSUMO } from "@castelinho/shared/dist/types";
 import { useNavegacaoStore } from "../store/useNavegacaoStore";
 import { Badge, Button, Card, EmptyState, Field, PageHeader, Select, TextInput } from "../components/ui";
 import { formatCentavos } from "../lib/shared-runtime";
@@ -436,10 +437,17 @@ export default function EstoqueScreen(): JSX.Element {
 
   return (
     <div className="flex h-full flex-col bg-neutral-50">
-      <PageHeader title="Estoque" onVoltar={fecharEstoque} />
+      <PageHeader title="Controlar estoque" onVoltar={fecharEstoque} />
 
       <main className="flex-1 overflow-y-auto p-6">
-        <Card className="mb-8">
+        <AtalhosDaTela atalhos={[
+          { id: "ingredientes", rotulo: "Ver ingredientes" },
+          { id: "bebidas", rotulo: "Ver bebidas" },
+          { id: "relatorio-bebidas", rotulo: "Ver relatório de bebidas" },
+          { id: "movimentacoes", rotulo: "Ver movimentações" },
+          { id: "receitas", rotulo: "Definir ingredientes por item" },
+        ]} />
+        <Card id="ingredientes" tabIndex={-1} className="mb-8">
           <h2 className="mb-1 text-base font-bold tracking-tight text-neutral-800">Ingredientes e outros insumos</h2>
           <p className="mb-4 text-xs text-neutral-500">
             A venda baixa o estoque sozinha pela ficha técnica; aqui é só compra e ajuste manual.
@@ -452,7 +460,7 @@ export default function EstoqueScreen(): JSX.Element {
           <NovoInsumoForm onCriado={recarregarInsumos} />
         </Card>
 
-        <Card className="mb-8">
+        <Card id="bebidas" tabIndex={-1} className="mb-8">
           <h2 className="mb-1 text-base font-bold tracking-tight text-neutral-800">Bebidas</h2>
           <p className="mb-4 text-xs text-neutral-500">
             Toda bebida do cardápio aparece aqui automaticamente. Cada unidade vendida gera uma baixa de uma unidade.
@@ -464,7 +472,7 @@ export default function EstoqueScreen(): JSX.Element {
           )}
         </Card>
 
-        <Card className="mb-8">
+        <Card id="relatorio-bebidas" tabIndex={-1} className="mb-8">
           <h2 className="mb-1 text-base font-bold tracking-tight text-neutral-800">Relatório de bebidas</h2>
           <p className="mb-4 text-xs text-neutral-500">Entradas, saídas, custo e última reposição, separado dos ingredientes.</p>
           {bebidas === null ? (
@@ -496,7 +504,7 @@ export default function EstoqueScreen(): JSX.Element {
           )}
         </Card>
 
-        <Card className="mb-8">
+        <Card id="movimentacoes" tabIndex={-1} className="mb-8">
           <h2 className="mb-1 text-base font-bold tracking-tight text-neutral-800">Histórico de movimentações</h2>
           <p className="mb-4 text-xs text-neutral-500">Registro datado de entradas, vendas, estornos e ajustes.</p>
           {movimentos === null ? (
@@ -527,8 +535,8 @@ export default function EstoqueScreen(): JSX.Element {
           )}
         </Card>
 
-        <Card>
-          <h2 className="mb-1 text-base font-bold tracking-tight text-neutral-800">Ficha técnica</h2>
+        <Card id="receitas" tabIndex={-1}>
+          <h2 className="mb-1 text-base font-bold tracking-tight text-neutral-800">Definir ingredientes por item</h2>
           <p className="mb-4 text-xs text-neutral-500">
             Quanto de cada insumo um sabor, produto, borda ou adicional consome por venda.
           </p>

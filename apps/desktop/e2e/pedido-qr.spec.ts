@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron as electron, chromium, expect, test, type Browser } from "@playwright/test";
+import { configurarPin } from "./configurarPin";
 
 const MAIN_ENTRY = join(__dirname, "..", "out", "main", "index.js");
 
@@ -40,6 +41,7 @@ test("pedido via QR: cliente monta pizza meio a meio, staff aceita e vira item d
       await staffWindow.getByRole("button", { name: digito, exact: true }).click();
     }
     await staffWindow.getByRole("button", { name: "Entrar" }).click();
+    await configurarPin(staffWindow);
     await expect(staffWindow.getByText("Mapa de mesas")).toBeVisible({ timeout: 15_000 });
 
     // Mesma espera que o QR de mesa já usa: o WS conecta de forma
@@ -52,6 +54,10 @@ test("pedido via QR: cliente monta pizza meio a meio, staff aceita e vira item d
     );
     const mesas = await staffWindow.evaluate(() => window.castelinho.mesas.listar());
     const mesa = mesas[0];
+    const ficha = await staffWindow.evaluate((id) => window.castelinho.impressao.urlFichaMesa(id), mesa.id);
+    if (!ficha.ok) throw new Error(ficha.mensagem);
+    const url = new URL(ficha.dado);
+    url.host = `localhost:${porta}`;
     const cardapio = await staffWindow.evaluate(() => window.castelinho.cardapio.buscar());
     const categoriaPizza = cardapio.categorias.find(
       (c) => (c.tipo === "pizza_salgada" || c.tipo === "pizza_doce") && c.sabores.length >= 2,
@@ -60,7 +66,7 @@ test("pedido via QR: cliente monta pizza meio a meio, staff aceita e vira item d
 
     browserCliente = await chromium.launch();
     const clientePage = await browserCliente.newPage();
-    await clientePage.goto(`http://localhost:${porta}/display/?tela=mesa&mesaId=${mesa.id}&numero=${mesa.numero}`);
+    await clientePage.goto(url.toString());
     await expect(clientePage.getByText(`Mesa ${mesa.numero}`)).toBeVisible({ timeout: 10_000 });
 
     await clientePage.getByRole("button", { name: categoriaPizza.nome }).click();

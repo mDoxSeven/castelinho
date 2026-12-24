@@ -11,6 +11,15 @@ import { sql as sql0010 } from "./0010_pedidos_sugeridos";
 import { sql as sql0011 } from "./0011_fechamento_dia";
 import { sql as sql0012 } from "./0012_estoque";
 import { sql as sql0013 } from "./0013_gestao_estoque_financeira";
+import { sql as sql0014 } from "./0014_cardapio_impressora_windows";
+import { sql as sql0015 } from "./0015_bebida_promocional";
+
+import { sql as sql0016 } from "./0016_pagamento_online";
+
+import { sql as sql0017 } from "./0017_operacao_pedidos";
+
+import { sql as sql0018 } from "./0018_nota_delivery";
+import { sql as sql0019 } from "./0019_brinde_por_pizza";
 
 export interface Migration {
   version: number;
@@ -32,4 +41,10 @@ export const migrations: Migration[] = [
   { version: 11, name: "fechamento_dia", sql: sql0011 },
   { version: 12, name: "estoque", sql: sql0012 },
   { version: 13, name: "gestao_estoque_financeira", sql: sql0013 },
+  { version: 14, name: "cardapio_impressora_windows", sql: sql0014 },
+  { version: 15, name: "bebida_promocional", sql: sql0015 },
+  { version: 16, name: "pagamento_online", sql: sql0016 },
+  { version: 17, name: "operacao_pedidos", sql: sql0017 },
+  { version: 18, name: "nota_delivery", sql: sql0018 },
+  { version: 19, name: "brinde_por_pizza", sql: sql0019 },
 ];

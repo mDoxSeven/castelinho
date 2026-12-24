@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type {
   Adicional,
   Borda,
@@ -12,7 +12,7 @@ import { calcularPrecoItemPizza } from "../lib/pricing";
 import { correspondeComTolerancia } from "../lib/busca";
 import { formatCentavos } from "../lib/currency";
 
-const MAX_SABORES = 4;
+
 
 interface MontarPizzaClienteProps {
   sabores: Sabor[];
@@ -22,6 +22,8 @@ interface MontarPizzaClienteProps {
   politicaMeioAMeio: PoliticaMeioAMeio;
   bordaChargeMode: BordaChargeMode;
   onAdicionar: (item: ItemSugeridoPizzaInput, precoCentavos: number, descricao: string) => void;
+  onRascunhoChange?: (pendente: boolean) => void;
+  desabilitado?: boolean;
 }
 
 function precoSaborNoTamanho(sabor: Sabor, tamanhoId: number | null): number | null {
@@ -43,14 +45,19 @@ export default function MontarPizzaCliente({
   politicaMeioAMeio,
   bordaChargeMode,
   onAdicionar,
+  onRascunhoChange,
+  desabilitado = false,
 }: MontarPizzaClienteProps): JSX.Element {
   const [tamanhoId, setTamanhoId] = useState<number | null>(tamanhos[0]?.id ?? null);
+  const MAX_SABORES = tamanhos.find(t => t.id === tamanhoId)?.maxSabores ?? 4;
   const [saborIds, setSaborIds] = useState<number[]>([]);
   const [bordaId, setBordaId] = useState<number | null>(null);
   const [adicionalIds, setAdicionalIds] = useState<number[]>([]);
   const [observacaoTexto, setObservacaoTexto] = useState("");
   const [observacoes, setObservacoes] = useState<string[]>([]);
   const [busca, setBusca] = useState("");
+  const temRascunho = saborIds.length > 0 || bordaId != null || adicionalIds.length > 0 || observacoes.length > 0 || observacaoTexto.trim().length > 0;
+  useEffect(() => { onRascunhoChange?.(temRascunho); }, [temRascunho, onRascunhoChange]);
 
   const saboresFiltrados = useMemo(() => {
     const disponiveis = sabores.filter((s) => s.ativo && s.disponivelHoje);
@@ -106,7 +113,7 @@ export default function MontarPizzaCliente({
   }, [tamanhoId, saboresSelecionados, bordaSelecionada, adicionaisSelecionados, politicaMeioAMeio, bordaChargeMode]);
 
   function confirmar(): void {
-    if (tamanhoId == null || saborIds.length === 0 || precoPreview == null) return;
+    if (desabilitado || tamanhoId == null || saborIds.length === 0 || precoPreview == null) return;
     const tamanhoNome = tamanhos.find((t) => t.id === tamanhoId)?.nome ?? "";
     const descricao = `Pizza ${tamanhoNome} — ${saboresSelecionados.map((s) => s.nome).join(" / ")}`;
 
@@ -117,7 +124,7 @@ export default function MontarPizzaCliente({
         saborIds,
         bordaId: bordaId ?? undefined,
         adicionalIds: adicionalIds.length > 0 ? adicionalIds : undefined,
-        observacoes: observacoes.length > 0 ? observacoes : undefined,
+        observacoes: [...observacoes, ...(observacaoTexto.trim() ? [observacaoTexto.trim()] : [])],
       },
       precoPreview,
       descricao,
@@ -131,7 +138,8 @@ export default function MontarPizzaCliente({
   }
 
   return (
-    <div className="space-y-4">
+    <fieldset disabled={desabilitado} className="min-w-0 space-y-4">
+      {temRascunho && <div className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">Esta pizza ainda está em montagem. Toque em adicionar ao pedido para enviá-la junto das bebidas. <button type="button" className="mt-2 block font-bold underline" onClick={() => { setSaborIds([]); setBordaId(null); setAdicionalIds([]); setObservacoes([]); setObservacaoTexto(""); }}>Descartar montagem</button></div>}
       <section>
         <p className="mb-2 text-sm font-semibold text-neutral-600">1. Tamanho</p>
         <div className="flex flex-wrap gap-2">
@@ -139,7 +147,7 @@ export default function MontarPizzaCliente({
             <button
               key={tamanho.id}
               type="button"
-              onClick={() => setTamanhoId(tamanho.id)}
+              onClick={() => (setTamanhoId(tamanho.id), setSaborIds([]))}
               className={`h-11 min-w-[4.5rem] rounded-xl px-4 text-sm font-semibold transition ${
                 tamanhoId === tamanho.id
                   ? "bg-castelinho-vermelho text-white"
@@ -172,7 +180,7 @@ export default function MontarPizzaCliente({
                 key={sabor.id}
                 type="button"
                 onClick={() => alternarSabor(sabor.id)}
-                disabled={!selecionado && saborIds.length >= MAX_SABORES}
+                disabled={!selecionado && (saborIds.length >= MAX_SABORES || preco == null)}
                 className={`min-h-[2.75rem] rounded-xl px-3 py-2 text-left text-sm font-medium transition disabled:opacity-40 ${
                   selecionado
                     ? "bg-castelinho-verde text-white"
@@ -200,7 +208,7 @@ export default function MontarPizzaCliente({
             >
               Sem borda
             </button>
-            {bordas.map((borda) => (
+            {bordas.filter(b=>b.ativo && b.precoDefinido!==false).map((borda) => (
               <button
                 key={borda.id}
                 type="button"
@@ -295,12 +303,12 @@ export default function MontarPizzaCliente({
         <button
           type="button"
           onClick={confirmar}
-          disabled={tamanhoId == null || saborIds.length === 0}
+          disabled={tamanhoId == null || saborIds.length === 0 || precoPreview == null}
           className="h-12 rounded-xl bg-castelinho-verde px-6 text-base font-bold text-white transition active:scale-95 disabled:opacity-40"
         >
-          + Adicionar ao pedido
+          + Adicionar pizza
         </button>
       </div>
-    </div>
+    </fieldset>
   );
 }

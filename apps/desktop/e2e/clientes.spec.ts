@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron as electron, expect, test } from "@playwright/test";
+import { configurarPin } from "./configurarPin";
 
 const MAIN_ENTRY = join(__dirname, "..", "out", "main", "index.js");
 
@@ -35,9 +36,10 @@ test("clientes: busca, edita cadastro existente, cadastra novo e adiciona endere
       await window.getByRole("button", { name: digito, exact: true }).click();
     }
     await window.getByRole("button", { name: "Entrar" }).click();
+    await configurarPin(window);
     await expect(window.getByText("Mapa de mesas")).toBeVisible({ timeout: 15_000 });
 
-    await window.getByRole("button", { name: "Clientes" }).click();
+    await window.getByRole("button", { name: "Buscar clientes" }).click();
     await expect(window.getByText("Ana Paula Ferreira")).toBeVisible({ timeout: 10_000 });
 
     // Busca por nome parcial.

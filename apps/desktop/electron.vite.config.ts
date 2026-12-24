@@ -7,7 +7,8 @@ export default defineConfig({
     plugins: [externalizeDepsPlugin()],
   },
   preload: {
-    plugins: [externalizeDepsPlugin()],
+    plugins: [externalizeDepsPlugin({ exclude: ["@castelinho/shared"] })],
+    resolve: { preserveSymlinks: true },
   },
   renderer: {
     root: "src/renderer",

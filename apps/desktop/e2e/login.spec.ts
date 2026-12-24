@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron as electron, expect, test } from "@playwright/test";
+import { configurarPin } from "./configurarPin";
 
 const MAIN_ENTRY = join(__dirname, "..", "out", "main", "index.js");
 
@@ -39,12 +40,13 @@ test("login com PIN do administrador leva ao mapa de mesas com o cardápio carre
       await window.getByRole("button", { name: digito, exact: true }).click();
     }
     await window.getByRole("button", { name: "Entrar" }).click();
+    await configurarPin(window);
 
     await expect(window.getByText("Mapa de mesas")).toBeVisible({ timeout: 15_000 });
     await expect(window.getByText("Admin Castelinho", { exact: false })).toBeVisible();
 
-    const numerosDeMesa = await window.locator("main >> text=/^\\d+$/").count();
-    expect(numerosDeMesa).toBeGreaterThan(0);
+    await expect(window.getByRole("heading", { name: "Fazer pedido" })).toBeVisible();
+    await expect(window.getByRole("button", { name: /^Mesa \d+ Livre Fazer pedido$/ }).first()).toBeVisible();
   } finally {
     await app.close();
     rmSync(userDataDir, { recursive: true, force: true });

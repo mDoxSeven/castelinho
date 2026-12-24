@@ -1,6 +1,7 @@
+import { LuClock, LuPrinter } from "react-icons/lu";
 import { useEffect, useRef, useState } from "react";
 import type { ItemKds, ItemStatus } from "@castelinho/shared";
-import { atualizarStatusItem, buscarKds } from "../lib/api";
+import { atualizarStatusItem, buscarKds, ErroApi, loginCozinha, logoutGarcom } from "../lib/api";
 import { tocarNovoPedido } from "../lib/som";
 
 interface KdsScreenProps {
@@ -14,10 +15,16 @@ const PROXIMO_STATUS: Partial<Record<ItemStatus, ItemStatus>> = {
 };
 
 const STATUS_LABEL: Record<ItemStatus, string> = {
-  pendente: "Pendente",
+  pendente: "A preparar",
   em_preparo: "Em preparo",
   pronto: "Pronto",
   entregue: "Entregue",
+};
+
+const ACAO_STATUS: Partial<Record<ItemStatus, string>> = {
+  pendente: "Começar preparo",
+  em_preparo: "Marcar como pronto",
+  pronto: "Marcar como entregue",
 };
 
 const COLUNAS: ItemStatus[] = ["pendente", "em_preparo", "pronto"];
@@ -41,13 +48,21 @@ function corPorTempo(minutos: number): string {
 const CORES_FORNADA = ["bg-sky-500", "bg-fuchsia-500", "bg-lime-500", "bg-orange-500", "bg-purple-500"];
 
 export default function KdsScreen({ sinalAtualizacao }: KdsScreenProps): JSX.Element {
+  const [token, setToken] = useState<string | null>(null);
+  const [pin, setPin] = useState("");
+  const [entrando, setEntrando] = useState(false);
+  const [erro, setErro] = useState("");
+  const [enviando, setEnviando] = useState<number | null>(null);
   const [itens, setItens] = useState<ItemKds[]>([]);
   const idsConhecidos = useRef<Set<number>>(new Set());
   const primeiraCarga = useRef(true);
 
   useEffect(() => {
-    buscarKds()
+    if (!token) return;
+    let atual = true;
+    buscarKds(token)
       .then((novos) => {
+        if (!atual) return;
         const idsNovos = new Set(novos.map((i) => i.itemId));
         const apareceuAlgumNovo = [...idsNovos].some((id) => !idsConhecidos.current.has(id));
         if (!primeiraCarga.current && apareceuAlgumNovo) tocarNovoPedido();
@@ -55,24 +70,73 @@ export default function KdsScreen({ sinalAtualizacao }: KdsScreenProps): JSX.Ele
         primeiraCarga.current = false;
         setItens(novos);
       })
-      .catch(() => {
-        // rede fora do ar — mantém a última fila conhecida na tela
+      .catch((falha: unknown) => {
+        if (atual && falha instanceof ErroApi && falha.status === 401) sair();
       });
-  }, [sinalAtualizacao]);
+    return () => { atual = false; };
+  }, [sinalAtualizacao, token]);
 
-  async function avancarStatus(item: ItemKds): Promise<void> {
-    const proximo = PROXIMO_STATUS[item.status];
-    if (!proximo) return;
-    setItens((atual) => atual.map((i) => (i.itemId === item.itemId ? { ...i, status: proximo } : i)));
+  function sair(): void {
+    if (token) void logoutGarcom(token).catch(() => {});
+    setToken(null);
+    setItens([]);
+    primeiraCarga.current = true;
+  }
+
+  async function entrar(): Promise<void> {
+    setEntrando(true);
+    setErro("");
     try {
-      await atualizarStatusItem(item.itemId, proximo);
-    } catch {
-      // se falhar, o próximo fetch (sinalAtualizacao ou polling) corrige a tela
+      setToken((await loginCozinha(pin)).token);
+      setPin("");
+    } catch (falha) {
+      setErro(falha instanceof Error ? falha.message : "Falha ao entrar.");
+    } finally {
+      setEntrando(false);
     }
   }
 
+  async function avancarStatus(item: ItemKds): Promise<void> {
+    const proximo = PROXIMO_STATUS[item.status];
+    if (!proximo || !token || enviando != null) return;
+    setEnviando(item.itemId);
+    setErro("");
+    try {
+      await atualizarStatusItem(token, item.itemId, proximo);
+      setItens((atual) => atual.map((i) => (i.itemId === item.itemId ? { ...i, status: proximo } : i)));
+    } catch (falha) {
+      if (falha instanceof ErroApi && falha.status === 401) sair();
+      setErro(falha instanceof Error ? falha.message : "Falha ao atualizar o item.");
+    } finally {
+      setEnviando(null);
+    }
+  }
+
+  if (!token) return (
+    <main className="grid h-full place-items-center bg-neutral-950 p-5 text-white">
+      <form className="w-full max-w-sm space-y-4 rounded-2xl bg-neutral-900 p-6"
+        onSubmit={(event) => { event.preventDefault(); if (!entrando && pin.length >= 4) void entrar(); }}>
+        <h1 className="text-2xl font-bold">Entrar na cozinha</h1>
+        <label className="block text-sm">PIN da equipe
+          <input autoFocus type="password" inputMode="numeric" maxLength={6} value={pin}
+            onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))}
+            className="mt-2 w-full rounded-lg bg-neutral-800 p-3" />
+        </label>
+        {erro && <p role="alert" className="text-sm text-red-300">{erro}</p>}
+        <button className="w-full rounded-lg bg-emerald-700 p-3 font-semibold disabled:opacity-50"
+          disabled={entrando || pin.length < 4}>Entrar</button>
+      </form>
+    </main>
+  );
+
   return (
-    <div className="grid h-full grid-cols-3 gap-4 bg-neutral-950 p-4 text-white">
+    <div className="flex h-full flex-col bg-neutral-950 p-4 text-white">
+      <header className="mb-3 flex items-center justify-between">
+        <h1 className="text-lg font-bold">Preparar pedidos</h1>
+        {erro && <p role="alert" className="text-sm text-red-300">{erro}</p>}
+        <button type="button" onClick={sair} className="rounded-lg bg-neutral-800 px-4 py-2 text-sm">Sair</button>
+      </header>
+      <div className="grid min-h-0 flex-1 grid-cols-3 gap-4">
       {COLUNAS.map((status) => {
         const itensDaColuna = itens.filter((i) => i.status === status);
         return (
@@ -88,6 +152,7 @@ export default function KdsScreen({ sinalAtualizacao }: KdsScreenProps): JSX.Ele
                   <button
                     key={item.itemId}
                     type="button"
+                    disabled={enviando != null}
                     onClick={() => avancarStatus(item)}
                     className={`w-full rounded-2xl border-4 p-4 text-left shadow-md transition hover:brightness-110 active:scale-[0.98] ${corPorTempo(minutos)}`}
                   >
@@ -98,7 +163,7 @@ export default function KdsScreen({ sinalAtualizacao }: KdsScreenProps): JSX.Ele
                     <p className="text-2xl font-extrabold leading-tight">{item.descricao}</p>
                     {item.impressaoFalhou && (
                       <p className="mt-2 inline-block rounded bg-red-600 px-2 py-1 text-lg font-black uppercase tracking-wide text-white">
-                        ⚠ NÃO IMPRESSO
+                        <LuPrinter aria-hidden className="mr-1 inline-block h-5 w-5" /> NÃO IMPRESSO
                       </p>
                     )}
                     {item.observacoes.length > 0 && (
@@ -108,7 +173,7 @@ export default function KdsScreen({ sinalAtualizacao }: KdsScreenProps): JSX.Ele
                     )}
                     {(item.minutosEstimados != null || item.fornadaId != null) && (
                       <div className="mt-2 flex items-center gap-2 text-sm font-semibold text-white/70">
-                        {item.minutosEstimados != null && <span>🔥 pronta em ~{item.minutosEstimados} min</span>}
+                        {item.minutosEstimados != null && <span><LuClock aria-hidden className="mr-1 inline-block h-4 w-4" /> pronta em ~{item.minutosEstimados} min</span>}
                         {item.fornadaId != null && (
                           <span
                             className={`rounded-full px-2 py-0.5 text-xs font-bold text-black ${
@@ -120,6 +185,9 @@ export default function KdsScreen({ sinalAtualizacao }: KdsScreenProps): JSX.Ele
                         )}
                       </div>
                     )}
+                    <span className="mt-3 inline-block rounded-md bg-white/15 px-3 py-1 text-sm font-semibold">
+                      {enviando === item.itemId ? "Atualizando…" : ACAO_STATUS[item.status]}
+                    </span>
                   </button>
                 );
               })}
@@ -130,6 +198,7 @@ export default function KdsScreen({ sinalAtualizacao }: KdsScreenProps): JSX.Ele
           </div>
         );
       })}
+      </div>
     </div>
   );
 }

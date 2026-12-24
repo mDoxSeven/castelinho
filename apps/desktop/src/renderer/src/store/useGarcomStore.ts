@@ -1,9 +1,12 @@
+import { useComandaStore } from "./useComandaStore";
 import { create } from "zustand";
 import { conectarRealtime } from "../lib/shared-runtime";
+import { useSessionStore } from "./useSessionStore";
 
 export interface ChamadaGarcom {
   id: string;
   mesaId: number;
+  comandaId?: number;
   numero: number | null;
   chamadoEm: string;
 }
@@ -30,16 +33,21 @@ export const useGarcomStore = create<GarcomState>((set) => ({
     if (iniciado) return;
     iniciado = true;
 
-    window.castelinho.configuracoes.buscarServidor().then(({ porta }) => {
-      conectarRealtime(`ws://localhost:${porta}/ws`, {
+    window.castelinho.configuracoes.buscarServidor().then(({ porta, tokenRealtime }) => {
+      conectarRealtime(`ws://localhost:${porta}/ws?token=${encodeURIComponent(tokenRealtime)}`, {
         onConectado: () => set({ conectado: true }),
         onDesconectado: () => set({ conectado: false }),
         onEvento: (evento) => {
-          if (evento.tipo !== "garcom.chamado" || evento.mesaId == null) return;
+          if(!useSessionStore.getState().usuario)return;
+          if(evento.comandaId!=null&&['item.lancado','item.cancelado','item.status_mudou','garcom.pedido_lancado'].includes(evento.tipo)){
+            const id=evento.comandaId;if(useComandaStore.getState().comanda?.id===id)void window.castelinho.comandas.buscarComItens(id).then(comanda=>{if(useComandaStore.getState().comanda?.id===id)useComandaStore.setState({comanda});}).catch(()=>{});
+          }
+          if(evento.tipo!=='garcom.chamado'&&evento.tipo!=='garcom.pedido_lancado')return;
+          if(evento.mesaId==null)return;
           const mesaId = evento.mesaId;
-          const id = `${mesaId}-${evento.emitidoEm}`;
+          const id = `${evento.tipo}-${mesaId}-${evento.emitidoEm}`;
 
-          set((atual) => ({ chamadas: [...atual.chamadas, { id, mesaId, numero: null, chamadoEm: evento.emitidoEm }] }));
+          set((atual) => ({ chamadas: [...atual.chamadas, { id, mesaId, comandaId: evento.tipo === "garcom.pedido_lancado" ? evento.comandaId : undefined, numero: null, chamadoEm: evento.emitidoEm }] }));
 
           window.castelinho.mesas.listar().then((mesas) => {
             const mesa = mesas.find((m) => m.id === mesaId);
@@ -47,10 +55,10 @@ export const useGarcomStore = create<GarcomState>((set) => ({
             set((atual) => ({
               chamadas: atual.chamadas.map((c) => (c.id === id ? { ...c, numero: mesa.numero } : c)),
             }));
-          });
+          }).catch(() => {});
         },
       });
-    });
+    }).catch(() => {});
   },
 
   atender(id) {

@@ -8,8 +8,10 @@ import { iniciarRetryPeriodicoDeImpressao, pararRetryPeriodicoDeImpressao } from
 import { fazerBackupAgora } from "./backup";
 import { iniciarAnuncioMdns, pararAnuncioMdns } from "./mdns";
 import { inicializarLogger } from "./logger";
+import { rendererPermitido } from "./rendererAccess";
 
 app.setName("Castelinho PDV");
+app.setAppUserModelId("com.castelinho.pdv");
 
 /** "Backup automático do SQLite a cada 30 minutos" (seção 10). */
 const BACKUP_INTERVALO_MS = 30 * 60 * 1000;
@@ -34,12 +36,17 @@ function createMainWindow(): void {
     minHeight: 640,
     show: false,
     autoHideMenuBar: true,
+    icon: join(__dirname, "../renderer/logo-castelinho.png"),
     webPreferences: {
       preload: join(__dirname, "../preload/index.js"),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
     },
+  });
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  mainWindow.webContents.on("will-navigate", (event, url) => {
+    if (!rendererPermitido(url)) event.preventDefault();
   });
 
   mainWindow.once("ready-to-show", () => {
@@ -48,7 +55,7 @@ function createMainWindow(): void {
 
   // electron-vite expõe a URL do servidor de dev em ELECTRON_RENDERER_URL;
   // em produção carregamos o HTML já buildado.
-  if (process.env.ELECTRON_RENDERER_URL) {
+  if (!app.isPackaged && process.env.ELECTRON_RENDERER_URL) {
     mainWindow.loadURL(process.env.ELECTRON_RENDERER_URL);
   } else {
     mainWindow.loadFile(join(__dirname, "../renderer/index.html"));

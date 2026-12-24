@@ -12,6 +12,7 @@ import DiagnosticoScreen from "./screens/DiagnosticoScreen";
 import EntregasScreen from "./screens/EntregasScreen";
 import RelatoriosScreen from "./screens/RelatoriosScreen";
 import EstoqueScreen from "./screens/EstoqueScreen";
+import EquipeScreen from "./screens/EquipeScreen";
 import NotificacaoGarcom from "./components/NotificacaoGarcom";
 import NotificacaoPedidoSugerido from "./components/NotificacaoPedidoSugerido";
 import AlertasOperacionaisPainel from "./components/AlertasOperacionaisPainel";
@@ -26,7 +27,9 @@ function TelaAtual(): JSX.Element {
   const entregasAberto = useNavegacaoStore((s) => s.entregasAberto);
   const relatoriosAberto = useNavegacaoStore((s) => s.relatoriosAberto);
   const estoqueAberto = useNavegacaoStore((s) => s.estoqueAberto);
+  const equipeAberta = useNavegacaoStore((s) => s.equipeAberta);
 
+  if (equipeAberta) return <EquipeScreen />;
   if (configuracoesAbertas) return <ConfiguracoesScreen />;
   if (cardapioAberto) return <CardapioScreen />;
   if (caixaAberto) return <CaixaScreen />;

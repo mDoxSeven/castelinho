@@ -1,7 +1,8 @@
 import { contextBridge, ipcRenderer } from "electron";
+import { IPC } from "@castelinho/shared/dist/ipc";
 import {
-  IPC,
   type AbrirComandaPayload,
+  type AcessoOperadorInput,
   type AceitarPedidoSugeridoResultado,
   type AjustarEstoqueInput,
   type AlertasOperacionais,
@@ -48,6 +49,7 @@ import {
   type NovoLancamentoFuncionarioInput,
   type NovoItemPizzaInput,
   type NovoItemProdutoInput,
+  type NovoOperadorInput,
   type NovoProdutoInput,
   type NovoSaborInput,
   type NovoTamanhoInput,
@@ -80,12 +82,18 @@ import {
  */
 const api: CastelinhoApi = {
   auth: {
-    login: (pin: string): Promise<LoginResultado> => ipcRenderer.invoke(IPC.authLogin, { pin }),
+    login: (pin: string, novoPin?: string): Promise<LoginResultado> => ipcRenderer.invoke(IPC.authLogin, { pin, novoPin }),
     logout: (): Promise<void> => ipcRenderer.invoke(IPC.authLogout),
     sessaoAtual: (): Promise<Usuario | null> => ipcRenderer.invoke(IPC.authSessaoAtual),
   },
+  usuarios: {
+    listar: () => ipcRenderer.invoke(IPC.usuariosListar),
+    criar: (input: NovoOperadorInput) => ipcRenderer.invoke(IPC.usuariosCriar, input),
+    atualizarAcesso: (input: AcessoOperadorInput) => ipcRenderer.invoke(IPC.usuariosAtualizarAcesso, input),
+  },
   mesas: {
     listar: (): Promise<Mesa[]> => ipcRenderer.invoke(IPC.mesasListar),
+    liberar: (mesaId: number, comandaId: number | null) => ipcRenderer.invoke(IPC.mesasLiberar, mesaId, comandaId),
   },
   cardapio: {
     buscar: (): Promise<Cardapio> => ipcRenderer.invoke(IPC.cardapioBuscar),
@@ -121,6 +129,8 @@ const api: CastelinhoApi = {
       ipcRenderer.invoke(IPC.cardapioCriarAdicional, input),
     criarTamanho: (input: NovoTamanhoInput): Promise<Resultado<number>> =>
       ipcRenderer.invoke(IPC.cardapioCriarTamanho, input),
+    atualizarTamanho: (input: import("@castelinho/shared").AtualizarTamanhoInput): Promise<Resultado<void>> => ipcRenderer.invoke(IPC.cardapioAtualizarTamanho, input),
+    editarItem: (tipo: "sabor"|"produto"|"borda"|"adicional"|"categoria", id: number, nome: string, descricao?: string): Promise<Resultado<void>> => ipcRenderer.invoke(IPC.cardapioEditarItem,tipo,id,nome,descricao),
     definirDisponibilidadeHoje: (
       tipo: "sabor" | "produto",
       id: number,
@@ -136,12 +146,17 @@ const api: CastelinhoApi = {
     buscarPix: (): Promise<ConfiguracaoPix> => ipcRenderer.invoke(IPC.configuracoesPix),
     salvarPix: (input: ConfiguracaoPix): Promise<Resultado<void>> =>
       ipcRenderer.invoke(IPC.configuracoesSalvarPix, input),
-    buscarServidor: (): Promise<{ porta: number }> => ipcRenderer.invoke(IPC.configuracoesServidor),
+    buscarServidor: () => ipcRenderer.invoke(IPC.configuracoesServidor),
     autostartStatus: (): Promise<boolean> => ipcRenderer.invoke(IPC.configuracoesAutostartStatus),
     autostartDefinir: (ativo: boolean): Promise<Resultado<void>> =>
       ipcRenderer.invoke(IPC.configuracoesAutostartDefinir, ativo),
   },
   comandas: {
+    vincularCliente: (id, clienteId, enderecoId) => ipcRenderer.invoke(IPC.comandasVincularCliente, id, clienteId, enderecoId),
+    configurar: (id, pagamento, etapa) => ipcRenderer.invoke(IPC.comandasConfigurar, id, pagamento, etapa),
+    deliveryEmAndamento: () => ipcRenderer.invoke(IPC.comandasDeliveryAndamento),
+    definirBebidaPromocional: (comandaId: number, escolha: "guarana" | "coca" | "sem"): Promise<Resultado<ComandaComItens>> => ipcRenderer.invoke(IPC.comandasBebidaPromocional, comandaId, escolha),
+    cancelar: (comandaId: number, motivo: string): Promise<Resultado<void>> => ipcRenderer.invoke(IPC.comandasCancelar, comandaId, motivo),
     abrir: (payload: AbrirComandaPayload): Promise<Resultado<Comanda>> =>
       ipcRenderer.invoke(IPC.comandasAbrir, payload),
     listarAbertas: (): Promise<Comanda[]> => ipcRenderer.invoke(IPC.comandasListarAbertas),
@@ -173,6 +188,7 @@ const api: CastelinhoApi = {
     registrarMovimento: (input: RegistrarMovimentoCaixaInput): Promise<Resultado<MovimentoCaixa>> =>
       ipcRenderer.invoke(IPC.caixaRegistrarMovimento, input),
     listarMovimentos: (): Promise<MovimentoCaixa[]> => ipcRenderer.invoke(IPC.caixaListarMovimentos),
+    conferencia: () => ipcRenderer.invoke(IPC.caixaConferencia),
     valorEsperado: (): Promise<Resultado<number>> => ipcRenderer.invoke(IPC.caixaValorEsperado),
   },
   impressoras: {
@@ -183,10 +199,13 @@ const api: CastelinhoApi = {
       ipcRenderer.invoke(IPC.impressorasEscanearRede),
     listarPortasSeriais: (): Promise<PortaSerialEncontrada[]> =>
       ipcRenderer.invoke(IPC.impressorasListarPortasSeriais),
+    listarWindows: (): Promise<import("@castelinho/shared").ImpressoraWindows[]> => ipcRenderer.invoke(IPC.impressorasListarWindows),
+    testar: (destino: import("@castelinho/shared").DestinoImpressora): Promise<Resultado<ImprimirResultado>> => ipcRenderer.invoke(IPC.impressorasTestar,destino),
   },
   impressao: {
-    imprimirCozinha: (comandaId: number): Promise<Resultado<ImprimirResultado>> =>
-      ipcRenderer.invoke(IPC.impressaoImprimirCozinha, comandaId),
+    imprimirCozinha: (comandaId: number, dados?: DadosEntregaInput): Promise<Resultado<ImprimirResultado>> =>
+      ipcRenderer.invoke(IPC.impressaoImprimirCozinha, comandaId, dados),
+    salvarDadosNota: (comandaId: number, dados: DadosEntregaInput) => ipcRenderer.invoke(IPC.impressaoSalvarDadosNota, comandaId, dados),
     imprimirConta: (comandaId: number): Promise<Resultado<ImprimirResultado>> =>
       ipcRenderer.invoke(IPC.impressaoImprimirConta, comandaId),
     imprimirEntregador: (
@@ -196,6 +215,8 @@ const api: CastelinhoApi = {
       ipcRenderer.invoke(IPC.impressaoImprimirEntregador, comandaId, dados),
     imprimirFichaMesa: (mesaId: number): Promise<Resultado<ImprimirResultado>> =>
       ipcRenderer.invoke(IPC.impressaoImprimirFichaMesa, mesaId),
+    urlFichaMesa: (mesaId: number): Promise<Resultado<string>> =>
+      ipcRenderer.invoke(IPC.impressaoUrlFichaMesa, mesaId),
     listarFila: (): Promise<FilaImpressaoJob[]> => ipcRenderer.invoke(IPC.impressaoListarFila),
     reimprimir: (jobId: number): Promise<Resultado<void>> =>
       ipcRenderer.invoke(IPC.impressaoReimprimir, jobId),
@@ -257,7 +278,16 @@ const api: CastelinhoApi = {
   previsaoDemanda: {
     buscar: (): Promise<PrevisaoSaborDemanda[]> => ipcRenderer.invoke(IPC.previsaoDemandaBuscar),
   },
+  emailRelatorios: {
+    buscar: () => ipcRenderer.invoke(IPC.emailRelatoriosBuscar),
+    salvar: (input) => ipcRenderer.invoke(IPC.emailRelatoriosSalvar, input),
+    testar: () => ipcRenderer.invoke(IPC.emailRelatoriosTestar),
+  },
   relatorios: {
+    diario: (dataIso) => ipcRenderer.invoke(IPC.relatoriosDiario, dataIso),
+    salvarDiarioPdf: (dataIso) => ipcRenderer.invoke(IPC.relatoriosDiarioPdf, dataIso),
+    enviarDiarioEmail: (dataIso) => ipcRenderer.invoke(IPC.relatoriosDiarioEmail, dataIso),
+    emailDestino: () => ipcRenderer.invoke(IPC.relatoriosEmailDestino),
     historicoPrecos: (): Promise<HistoricoPreco[]> => ipcRenderer.invoke(IPC.relatoriosHistoricoPrecos),
     fechamentoDoDia: (dataIso?: string): Promise<FechamentoDoDia> =>
       ipcRenderer.invoke(IPC.relatoriosFechamentoDoDia, dataIso),

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import QRCode from "qrcode";
 import type { DiagnosticoRede, FilaImpressaoJob, Impressora, NivelDeLog, PortaSerialEncontrada } from "@castelinho/shared";
-import { NIVEIS_DE_LOG } from "@castelinho/shared";
+import { NIVEIS_DE_LOG } from "@castelinho/shared/dist/types";
 import { useNavegacaoStore } from "../store/useNavegacaoStore";
 import { Badge, Banner, Button, Card, EmptyState, PageHeader, Select } from "../components/ui";
 
@@ -92,7 +92,7 @@ export default function DiagnosticoScreen(): JSX.Element {
 
   return (
     <div className="flex h-full flex-col bg-neutral-50">
-      <PageHeader title="Diagnóstico" onVoltar={fecharDiagnostico} />
+      <PageHeader title="Verificar conexão e impressoras" onVoltar={fecharDiagnostico} />
 
       <main className="flex-1 overflow-y-auto p-6">
         <div className="grid gap-4 lg:grid-cols-2">
@@ -190,7 +190,9 @@ export default function DiagnosticoScreen(): JSX.Element {
                           {DESTINO_LABEL[impressora.destino]} · {impressora.nome}
                         </p>
                         <p className="text-xs text-neutral-500">
-                          {impressora.tipoConexao === "rede"
+                          {impressora.tipoConexao === "windows"
+                            ? `Windows / USB — ${impressora.nomeWindows ?? "selecione a impressora"}`
+                            : impressora.tipoConexao === "rede"
                             ? `Rede — ${impressora.host}:${impressora.porta}`
                             : `Bluetooth/serial — ${impressora.caminhoSerial ?? "sem porta"}`}
                         </p>
@@ -244,7 +246,7 @@ export default function DiagnosticoScreen(): JSX.Element {
           </Card>
 
           <Card>
-            <h2 className="mb-1 text-base font-bold tracking-tight text-neutral-800">Logs</h2>
+            <h2 className="mb-1 text-base font-bold tracking-tight text-neutral-800">Registros do sistema</h2>
             <p className="mb-4 text-xs text-neutral-500">
               Ficam gravados em disco e rotacionam sozinhos — útil pra investigar um problema depois que ele já
               passou.

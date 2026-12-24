@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
+import { LuBellRing } from "react-icons/lu";
 import type {
   AlertaComandaEsquecida,
   AlertaEstoqueBaixo,
@@ -40,6 +41,7 @@ export default function AlertasOperacionaisPainel(): JSX.Element | null {
   const carregarComanda = useComandaStore((s) => s.carregar);
   const abrirComandaNaTela = useNavegacaoStore((s) => s.abrirComanda);
   const [aberto, setAberto] = useState(false);
+  const painelId = useId();
   const [reimprimindoId, setReimprimindoId] = useState<number | null>(null);
 
   useEffect(() => {
@@ -74,9 +76,14 @@ export default function AlertasOperacionaisPainel(): JSX.Element | null {
   if (total === 0) return null;
 
   return (
-    <div className="fixed bottom-4 right-4 z-[90] flex flex-col items-end gap-2">
-      {aberto && (
-        <div className="w-80 max-h-96 overflow-auto rounded-2xl bg-white p-3 shadow-2xl ring-1 ring-neutral-900/[0.06] animate-fade-in-up">
+    <div className="pointer-events-none fixed bottom-6 right-6 z-[90] flex flex-col items-end gap-3">
+        <section
+          id={painelId}
+          hidden={!aberto}
+          aria-label="Alertas da operação"
+          className="pointer-events-auto max-h-[min(24rem,calc(100vh-7rem))] w-80 max-w-[calc(100vw-3rem)] space-y-3 overflow-auto rounded-2xl bg-white p-4 shadow-2xl ring-1 ring-neutral-900/10"
+        >
+          <h2 className="text-sm font-bold text-stone-900">Alertas da operação</h2>
           {alertas.comandasEsquecidas.length > 0 && (
             <div className="mb-2">
               <p className="mb-1 px-1 text-[11px] font-bold uppercase tracking-wide text-neutral-400">
@@ -206,17 +213,19 @@ export default function AlertasOperacionaisPainel(): JSX.Element | null {
               </ul>
             </div>
           )}
-        </div>
-      )}
+        </section>
 
       <button
         type="button"
         onClick={() => setAberto((v) => !v)}
-        className="relative flex h-14 w-14 items-center justify-center rounded-full bg-amber-500 text-white shadow-2xl ring-1 ring-black/5 transition hover:bg-amber-600"
+        aria-label={`Alertas da operação (${total})`}
+        aria-expanded={aberto}
+        aria-controls={painelId}
+        className="pointer-events-auto relative grid h-14 w-14 place-items-center rounded-full border border-amber-300 bg-amber-100 text-amber-900 shadow-[0_8px_24px_rgba(120,53,15,0.24)] transition hover:bg-amber-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 focus-visible:ring-offset-2 motion-safe:hover:-translate-y-1"
       >
-        <span className="text-xl">⏰</span>
-        <span className="absolute -right-1 -top-1 flex h-6 min-w-6 items-center justify-center rounded-full bg-red-600 px-1 text-xs font-bold text-white ring-2 ring-white">
-          {total}
+        <LuBellRing aria-hidden className="h-6 w-6" />
+        <span aria-hidden className="absolute -right-1 -top-1 flex h-6 min-w-6 items-center justify-center rounded-full bg-red-700 px-1 text-xs font-bold text-white ring-2 ring-white">
+          {total > 99 ? "99+" : total}
         </span>
       </button>
     </div>

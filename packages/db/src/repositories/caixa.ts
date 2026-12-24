@@ -239,15 +239,18 @@ export function calcularResumoVendasCaixa(db: Database.Database, caixaSessaoId: 
     )
     .all(caixaSessaoId);
 
-  const { count } = db
-    .prepare<[number], { count: number }>(
-      "SELECT COUNT(DISTINCT comanda_id) AS count FROM pagamentos WHERE caixa_sessao_id = ?",
+  const { count, taxaOnline } = db
+    .prepare<[number], { count: number; taxaOnline: number }>(
+      `SELECT COUNT(DISTINCT comanda_id) AS count,
+              COALESCE(SUM(CASE WHEN forma = 'online' THEN (valor_centavos + 5) / 10 ELSE 0 END), 0) AS taxaOnline
+       FROM pagamentos WHERE caixa_sessao_id = ?`,
     )
     .get(caixaSessaoId)!;
 
   return {
     totalVendidoCentavos: porForma.reduce((acc, linha) => acc + linha.total, 0),
     numeroComandas: count,
+    taxaOnlineCentavos: taxaOnline,
     totalPorForma: porForma.map((linha) => ({ forma: linha.forma, totalCentavos: linha.total })),
   };
 }

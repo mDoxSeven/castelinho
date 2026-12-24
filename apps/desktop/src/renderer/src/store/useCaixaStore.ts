@@ -22,11 +22,17 @@ export const useCaixaStore = create<CaixaState>((set, get) => ({
 
   async carregar() {
     set({ carregando: true, erro: null });
-    const [sessao, movimentos] = await Promise.all([
-      window.castelinho.caixa.buscarAberta(),
-      window.castelinho.caixa.listarMovimentos(),
-    ]);
-    set({ sessao, movimentos, carregando: false });
+    try {
+      const [sessao, movimentos] = await Promise.all([
+        window.castelinho.caixa.buscarAberta(),
+        window.castelinho.caixa.listarMovimentos(),
+      ]);
+      set({ sessao, movimentos });
+    } catch {
+      set({ erro: "Não foi possível consultar o caixa. Volte ao Atendimento e tente novamente." });
+    } finally {
+      set({ carregando: false });
+    }
   },
 
   async abrir(valorAberturaCentavos) {

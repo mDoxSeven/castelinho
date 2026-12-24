@@ -16,11 +16,13 @@ function lerTelaDaUrl(): Tela | null {
 }
 
 /** `?tela=mesa` sempre carrega com `mesaId`/`numero` na URL — vem do QR impresso, nunca digitado à mão. */
-function lerParametrosDaMesa(): { mesaId: number; numero: number } | null {
+function lerParametrosDaMesa(): { mesaId: number; numero: number; assinatura: string } | null {
   const params = new URLSearchParams(window.location.search);
   const mesaId = Number(params.get("mesaId"));
   const numero = Number(params.get("numero"));
-  return Number.isInteger(mesaId) && Number.isInteger(numero) ? { mesaId, numero } : null;
+  const assinatura = params.get("assinatura");
+  return Number.isInteger(mesaId) && mesaId > 0 && Number.isInteger(numero) && numero > 0 &&
+    assinatura && /^[a-f0-9]{64}$/.test(assinatura) ? { mesaId, numero, assinatura } : null;
 }
 
 export default function App(): JSX.Element {
@@ -65,21 +67,21 @@ export default function App(): JSX.Element {
             onClick={() => setTela("kds")}
             className="h-16 rounded-2xl bg-castelinho-vermelho px-8 text-xl font-bold shadow-lg shadow-black/30 transition hover:bg-castelinho-vermelho-escuro active:scale-95"
           >
-            Cozinha (KDS)
+            Preparar pedidos
           </button>
           <button
             type="button"
             onClick={() => setTela("senhas")}
             className="h-16 rounded-2xl bg-castelinho-verde px-8 text-xl font-bold shadow-lg shadow-black/30 transition hover:bg-castelinho-verde-escuro active:scale-95"
           >
-            Painel de senhas
+            Ver pedidos prontos
           </button>
           <button
             type="button"
             onClick={() => setTela("garcom")}
             className="h-16 rounded-2xl bg-amber-500 px-8 text-xl font-bold text-neutral-950 shadow-lg shadow-black/30 transition hover:bg-amber-400 active:scale-95"
           >
-            Garçom (tablet)
+            Anotar pedidos nas mesas
           </button>
         </div>
       </div>
@@ -95,19 +97,19 @@ export default function App(): JSX.Element {
         </div>
       );
     }
-    return <CardapioClienteScreen mesaId={parametros.mesaId} numero={parametros.numero} />;
+    return <CardapioClienteScreen {...parametros} />;
   }
 
   return (
-    <div className="h-full">
+    <div className="flex h-full min-h-0 flex-col">
       <ConexaoBanner conectado={conectado} />
-      {tela === "garcom" ? (
+      <div className="min-h-0 flex-1">{tela === "garcom" ? (
         <GarcomScreen sinalAtualizacao={sinalAtualizacao} />
       ) : tela === "kds" ? (
         <KdsScreen sinalAtualizacao={sinalAtualizacao} />
       ) : (
         <PainelSenhasScreen sinalAtualizacao={sinalAtualizacao} />
-      )}
+      )}</div>
     </div>
   );
 }

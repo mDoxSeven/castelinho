@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { LuArrowRight, LuDelete, LuEraser } from "react-icons/lu";
+import { useEffect, useState } from "react";
 import { useSessionStore } from "../store/useSessionStore";
 import LogoCastelinho from "../components/LogoCastelinho";
 
@@ -7,9 +8,12 @@ const TECLAS_ESPECIAIS = new Set(["limpar", "apagar"]);
 
 export default function LoginScreen(): JSX.Element {
   const [pin, setPin] = useState("");
+  const [novoPin, setNovoPin] = useState("");
+  const [confirmacao, setConfirmacao] = useState("");
   const login = useSessionStore((s) => s.login);
   const carregando = useSessionStore((s) => s.carregando);
   const erro = useSessionStore((s) => s.erro);
+  const precisaTrocarPin = useSessionStore((s) => s.precisaTrocarPin);
 
   function digitar(tecla: (typeof TECLAS)[number]): void {
     if (tecla === "limpar") {
@@ -24,13 +28,63 @@ export default function LoginScreen(): JSX.Element {
   }
 
   async function entrar(): Promise<void> {
-    if (pin.length < 4) return;
+    if (pin.length < 4 || carregando) return;
     const ok = await login(pin);
-    if (!ok) setPin("");
+    if (!ok && !useSessionStore.getState().precisaTrocarPin) setPin("");
+  }
+
+  useEffect(() => {
+    if (precisaTrocarPin || carregando) return;
+    function teclado(evento: KeyboardEvent): void {
+      if (evento.altKey || evento.ctrlKey || evento.metaKey || evento.defaultPrevented) return;
+      if (/^\d$/.test(evento.key)) digitar(evento.key as (typeof TECLAS)[number]);
+      if (evento.key === "Backspace") digitar("apagar");
+      if (evento.key === "Escape") digitar("limpar");
+      if (evento.key === "Enter") {
+        evento.preventDefault();
+        void entrar();
+      }
+    }
+    window.addEventListener("keydown", teclado);
+    return () => window.removeEventListener("keydown", teclado);
+  }, [pin, precisaTrocarPin, carregando]);
+
+  if (precisaTrocarPin) {
+    return (
+      <main className="grid h-full place-items-center bg-[#24201e] p-6">
+        <form className="w-full max-w-sm space-y-4 rounded-2xl bg-white p-7"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (novoPin === confirmacao && /^\d{6}$/.test(novoPin) && !carregando) void login(pin, novoPin);
+          }}>
+          <h1 className="text-xl font-bold">Defina seu PIN pessoal</h1>
+          <p className="text-sm text-stone-600">Seu acesso de demonstração precisa ser substituído por um PIN de seis dígitos.</p>
+          <label className="block text-sm font-semibold">Novo PIN
+            <input className="mt-1 w-full rounded-lg border p-3" type="password" inputMode="numeric"
+              autoComplete="new-password" autoFocus maxLength={6} value={novoPin}
+              onChange={(e) => setNovoPin(e.target.value.replace(/\D/g, ""))} />
+          </label>
+          <label className="block text-sm font-semibold">Confirme o novo PIN
+            <input className="mt-1 w-full rounded-lg border p-3" type="password" inputMode="numeric"
+              autoComplete="new-password" maxLength={6} value={confirmacao}
+              onChange={(e) => setConfirmacao(e.target.value.replace(/\D/g, ""))} />
+          </label>
+          {erro && <p role="alert" className="text-sm text-red-700">{erro}</p>}
+          <button className="w-full rounded-lg bg-castelinho-vermelho px-4 py-3 font-semibold text-white disabled:opacity-50"
+            disabled={carregando || novoPin.length !== 6 || novoPin !== confirmacao}>Salvar PIN</button>
+          <button type="button" className="text-sm font-semibold text-stone-600" onClick={() => {
+            useSessionStore.setState({ precisaTrocarPin: false, erro: null });
+            setPin("");
+            setNovoPin("");
+            setConfirmacao("");
+          }}>Voltar</button>
+        </form>
+      </main>
+    );
   }
 
   return (
-    <div className="relative flex h-full flex-col items-center justify-center overflow-hidden bg-gradient-to-br from-castelinho-vermelho via-castelinho-vermelho to-castelinho-vermelho-escuro text-white">
+    <div className="relative flex h-full flex-col items-center justify-center overflow-auto bg-[#24201e] text-white">
       {/* Glows decorativos, só pra dar profundidade ao fundo — sem imagens extras. */}
       <div className="pointer-events-none absolute -left-24 -top-24 h-96 w-96 rounded-full bg-white/10 blur-3xl" />
       <div className="pointer-events-none absolute -bottom-32 -right-16 h-[28rem] w-[28rem] rounded-full bg-castelinho-verde/20 blur-3xl" />
@@ -78,7 +132,7 @@ export default function LoginScreen(): JSX.Element {
                   : "bg-white/10 hover:bg-white/20"
               }`}
             >
-              {tecla === "limpar" ? "C" : tecla === "apagar" ? "⌫" : tecla}
+              {tecla === "limpar" ? <LuEraser aria-hidden /> : tecla === "apagar" ? <LuDelete aria-hidden /> : tecla}
             </button>
           ))}
         </div>
@@ -91,9 +145,14 @@ export default function LoginScreen(): JSX.Element {
         >
           {carregando ? "Entrando..." : (
             <>
-              Entrar <span aria-hidden>→</span>
+              Entrar <LuArrowRight aria-hidden className="h-5 w-5" />
             </>
           )}
+        </button>
+        <button type="button" className="mt-3 text-sm text-stone-300 hover:text-white disabled:opacity-40"
+          disabled={pin.length < 4 || carregando}
+          onClick={() => useSessionStore.setState({ precisaTrocarPin: true, erro: null })}>
+          Alterar PIN
         </button>
       </div>
     </div>

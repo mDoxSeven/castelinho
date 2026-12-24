@@ -1,3 +1,4 @@
+import { LuBellRing, LuCircleCheck, LuCircleAlert, LuShoppingCart, LuX } from "react-icons/lu";
 import { useEffect, useState } from "react";
 import type { CardapioCliente, ItemSugeridoInput, StatusPedidoSugerido } from "@castelinho/shared";
 import { buscarCardapioCliente, buscarStatusPedidoSugerido, chamarGarcom, enviarPedidoSugerido } from "../lib/api";
@@ -7,6 +8,7 @@ import MontarPizzaCliente from "../components/MontarPizzaCliente";
 interface CardapioClienteScreenProps {
   mesaId: number;
   numero: number;
+  assinatura: string;
 }
 
 interface ItemCarrinho {
@@ -34,7 +36,7 @@ function totalCarrinho(carrinho: ItemCarrinho[]): number {
  * completa, igual o caixa) e chama o garçom. O pedido não vai direto pra
  * cozinha: fica pendente até a equipe aceitar no caixa.
  */
-export default function CardapioClienteScreen({ mesaId, numero }: CardapioClienteScreenProps): JSX.Element {
+export default function CardapioClienteScreen({ mesaId, numero, assinatura }: CardapioClienteScreenProps): JSX.Element {
   const [cardapio, setCardapio] = useState<CardapioCliente | null>(null);
   const [categoriaId, setCategoriaId] = useState<number | null>(null);
   const [erro, setErro] = useState<string | null>(null);
@@ -68,25 +70,25 @@ export default function CardapioClienteScreen({ mesaId, numero }: CardapioClient
   useEffect(() => {
     if (!pedidoEnviado || statusPedido !== "pendente") return;
     const intervalo = setInterval(() => {
-      buscarStatusPedidoSugerido(pedidoEnviado.id)
+      buscarStatusPedidoSugerido(pedidoEnviado.id, assinatura)
         .then(setStatusPedido)
         .catch(() => {
           // rede fora do ar — mantém tentando no próximo ciclo, sem travar a tela
         });
     }, POLL_STATUS_MS);
     return () => clearInterval(intervalo);
-  }, [pedidoEnviado, statusPedido]);
+  }, [pedidoEnviado, statusPedido, assinatura]);
 
   async function handleChamarGarcom(): Promise<void> {
     setChamando(true);
     setErro(null);
     try {
-      await chamarGarcom(mesaId);
+      await chamarGarcom(mesaId, assinatura);
       setChamado(true);
       setProximaChamadaEm(Date.now() + COOLDOWN_MS);
       setTimeout(() => setChamado(false), 5000);
-    } catch {
-      setErro("Não foi possível chamar o garçom agora. Tente de novo em instantes.");
+    } catch (err) {
+      setErro(err instanceof Error ? err.message : "Não foi possível chamar o garçom agora.");
     } finally {
       setChamando(false);
     }
@@ -133,7 +135,7 @@ export default function CardapioClienteScreen({ mesaId, numero }: CardapioClient
       const itens: ItemSugeridoInput[] = carrinho.map((linha) =>
         linha.item.tipo === "produto" ? { ...linha.item, quantidade: linha.quantidade } : linha.item,
       );
-      const resposta = await enviarPedidoSugerido(mesaId, itens);
+      const resposta = await enviarPedidoSugerido(mesaId, itens, assinatura);
       setPedidoEnviado({ id: resposta.pedidoId, totalCentavos: resposta.totalEstimadoCentavos });
       setStatusPedido("pendente");
       setCarrinho([]);
@@ -172,7 +174,7 @@ export default function CardapioClienteScreen({ mesaId, numero }: CardapioClient
         )}
         {statusPedido === "aceito" && (
           <>
-            <p className="text-4xl">🎉</p>
+            <LuCircleCheck aria-hidden className="mx-auto h-10 w-10 text-emerald-700" />
             <p className="text-lg font-bold text-neutral-800">Pedido aceito!</p>
             <p className="text-sm text-neutral-500">Já está sendo preparado.</p>
             <button
@@ -186,7 +188,7 @@ export default function CardapioClienteScreen({ mesaId, numero }: CardapioClient
         )}
         {statusPedido === "recusado" && (
           <>
-            <p className="text-4xl">😕</p>
+            <LuCircleAlert aria-hidden className="mx-auto h-10 w-10 text-amber-700" />
             <p className="text-lg font-bold text-neutral-800">Pedido recusado</p>
             <p className="text-sm text-neutral-500">Fale com a equipe da mesa pra entender o motivo.</p>
             <button
@@ -249,7 +251,7 @@ export default function CardapioClienteScreen({ mesaId, numero }: CardapioClient
         {categoriaAtual && ehPizza && (
           <MontarPizzaCliente
             sabores={categoriaAtual.sabores}
-            tamanhos={cardapio.tamanhos.filter((t) => t.codigo !== "unico")}
+            tamanhos={cardapio.tamanhos.filter((t) => t.codigo !== "unico" && t.ativo !== false)}
             bordas={cardapio.bordas}
             adicionais={cardapio.adicionais}
             politicaMeioAMeio={cardapio.precificacao.politicaMeioAMeio}
@@ -301,7 +303,7 @@ export default function CardapioClienteScreen({ mesaId, numero }: CardapioClient
             totalItensCarrinho > 0 ? "px-4" : "flex-1 text-lg"
           }`}
         >
-          {chamando ? "Chamando…" : emCooldown ? `Aguarde ${segundosRestantes}s` : "🔔 Chamar garçom"}
+          {chamando ? "Chamando…" : emCooldown ? `Aguarde ${segundosRestantes}s` : <><LuBellRing aria-hidden className="mr-1 inline-block h-4 w-4" /> Chamar garçom</>}
         </button>
         {totalItensCarrinho > 0 && (
           <button
@@ -309,7 +311,7 @@ export default function CardapioClienteScreen({ mesaId, numero }: CardapioClient
             onClick={() => setCarrinhoAberto(true)}
             className="h-14 flex-1 rounded-2xl bg-castelinho-verde text-base font-bold text-white shadow-lg transition active:scale-95"
           >
-            🛒 Ver pedido ({totalItensCarrinho}) · {formatCentavos(totalCarrinho(carrinho))}
+            <LuShoppingCart aria-hidden className="mr-1 inline-block h-5 w-5" /> Ver pedido ({totalItensCarrinho}) · {formatCentavos(totalCarrinho(carrinho))}
           </button>
         )}
       </div>
@@ -317,7 +319,7 @@ export default function CardapioClienteScreen({ mesaId, numero }: CardapioClient
       {chamado && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-neutral-900/40 p-6 backdrop-blur-[2px]">
           <div className="rounded-2xl bg-white p-6 text-center shadow-xl animate-fade-in-up">
-            <p className="text-4xl">🔔</p>
+            <LuBellRing aria-hidden className="mx-auto h-10 w-10 text-amber-700" />
             <p className="mt-2 text-lg font-bold text-neutral-800">Garçom chamado!</p>
             <p className="text-sm text-neutral-500">Já avisamos a equipe da Mesa {numero}.</p>
           </div>
@@ -329,8 +331,8 @@ export default function CardapioClienteScreen({ mesaId, numero }: CardapioClient
           <div className="max-h-[80vh] overflow-y-auto rounded-t-3xl bg-white p-5 shadow-xl animate-fade-in-up">
             <div className="mb-4 flex items-center justify-between">
               <h2 className="text-lg font-bold text-neutral-800">Seu pedido</h2>
-              <button type="button" onClick={() => setCarrinhoAberto(false)} className="text-neutral-400">
-                ✕
+              <button type="button" onClick={() => setCarrinhoAberto(false)} aria-label="Fechar pedido" className="p-2 text-neutral-600">
+                <LuX aria-hidden className="h-5 w-5" />
               </button>
             </div>
 

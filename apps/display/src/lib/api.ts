@@ -12,9 +12,13 @@ import type {
   Usuario,
 } from "@castelinho/shared";
 
+export class ErroApi extends Error {
+  constructor(mensagem: string, readonly status: number) { super(mensagem); }
+}
+
 async function respostaJson<T>(resposta: Response, mensagem: string): Promise<T> {
   const corpo = (await resposta.json().catch(() => ({}))) as { erro?: string };
-  if (!resposta.ok) throw new Error(corpo.erro ?? mensagem);
+  if (!resposta.ok) throw new ErroApi(corpo.erro ?? mensagem, resposta.status);
   return corpo as T;
 }
 
@@ -25,10 +29,16 @@ function comToken(token: string, init: RequestInit = {}): RequestInit {
   };
 }
 
-export async function buscarKds(): Promise<ItemKds[]> {
-  const resposta = await fetch("/api/kds");
-  if (!resposta.ok) throw new Error("Falha ao buscar a fila da cozinha.");
-  return resposta.json();
+export async function buscarKds(token: string): Promise<ItemKds[]> {
+  return respostaJson(await fetch("/api/kds", comToken(token)), "Falha ao buscar a fila da cozinha.");
+}
+
+export async function loginCozinha(pin: string): Promise<LoginGarcomResposta> {
+  return respostaJson(await fetch("/api/kds/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ pin }),
+  }), "Não foi possível entrar na cozinha.");
 }
 
 export async function buscarSenhas(): Promise<ComandaPronta[]> {
@@ -43,9 +53,11 @@ export async function buscarCardapioCliente(): Promise<CardapioCliente> {
   return resposta.json();
 }
 
-export async function chamarGarcom(mesaId: number): Promise<void> {
-  const resposta = await fetch(`/api/mesas/${mesaId}/chamar-garcom`, { method: "POST" });
-  if (!resposta.ok) throw new Error("Falha ao chamar o garçom. Tente de novo.");
+export async function chamarGarcom(mesaId: number, assinatura: string): Promise<void> {
+  const resposta = await fetch(`/api/mesas/${mesaId}/chamar-garcom`, {
+    method: "POST", headers: { "X-Mesa-Assinatura": assinatura },
+  });
+  await respostaJson(resposta, "Falha ao chamar o garçom. Tente de novo.");
 }
 
 export interface EnviarPedidoSugeridoResposta {
@@ -57,10 +69,11 @@ export interface EnviarPedidoSugeridoResposta {
 export async function enviarPedidoSugerido(
   mesaId: number,
   itens: ItemSugeridoInput[],
+  assinatura: string,
 ): Promise<EnviarPedidoSugeridoResposta> {
   const resposta = await fetch(`/api/mesas/${mesaId}/pedidos-sugeridos`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", "X-Mesa-Assinatura": assinatura },
     body: JSON.stringify({ itens }),
   });
   const corpo = await resposta.json();
@@ -68,20 +81,20 @@ export async function enviarPedidoSugerido(
   return corpo;
 }
 
-export async function buscarStatusPedidoSugerido(pedidoId: number): Promise<StatusPedidoSugerido> {
-  const resposta = await fetch(`/api/pedidos-sugeridos/${pedidoId}`);
+export async function buscarStatusPedidoSugerido(pedidoId: number, assinatura: string): Promise<StatusPedidoSugerido> {
+  const resposta = await fetch(`/api/pedidos-sugeridos/${pedidoId}`, { headers: { "X-Mesa-Assinatura": assinatura } });
   if (!resposta.ok) throw new Error("Falha ao consultar o pedido.");
   const corpo = await resposta.json();
   return corpo.status;
 }
 
-export async function atualizarStatusItem(itemId: number, status: ItemStatus): Promise<void> {
-  const resposta = await fetch(`/api/kds/itens/${itemId}/status`, {
+export async function atualizarStatusItem(token: string, itemId: number, status: ItemStatus): Promise<void> {
+  const resposta = await fetch(`/api/kds/itens/${itemId}/status`, comToken(token, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ status }),
-  });
-  if (!resposta.ok) throw new Error("Falha ao atualizar o status do item.");
+  }));
+  await respostaJson(resposta, "Falha ao atualizar o status do item.");
 }
 
 export interface LoginGarcomResposta {
@@ -159,4 +172,8 @@ export async function cancelarItemGarcom(
     }),
   );
   return respostaJson(resposta, "Não foi possível cancelar o item.");
+}
+
+export async function liberarMesaGarcom(token:string,mesaId:number,comandaId:number):Promise<{mesa:Mesa;comandaBalcaoId:number|null}>{
+  return respostaJson(await fetch('/api/garcom/mesas/'+mesaId+'/liberar',comToken(token,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({comandaId})})),'Não foi possível liberar a mesa.');
 }

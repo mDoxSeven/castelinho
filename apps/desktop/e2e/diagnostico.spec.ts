@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron as electron, expect, test } from "@playwright/test";
+import { configurarPin } from "./configurarPin";
 
 const MAIN_ENTRY = join(__dirname, "..", "out", "main", "index.js");
 
@@ -37,9 +38,10 @@ test("diagnóstico: mostra rede local e a tela de impressoras aceita conexão Bl
       await window.getByRole("button", { name: digito, exact: true }).click();
     }
     await window.getByRole("button", { name: "Entrar" }).click();
+    await configurarPin(window);
     await expect(window.getByText("Mapa de mesas")).toBeVisible({ timeout: 15_000 });
 
-    await window.getByRole("button", { name: "Diagnóstico" }).click();
+    await window.getByRole("button", { name: "Verificar conexão" }).click();
     await expect(window.getByText("Rede local")).toBeVisible();
     await expect(window.getByText("Porta", { exact: true })).toBeVisible();
     await expect(window.getByText("Descoberta mDNS (_castelinho._tcp)")).toBeVisible();
@@ -47,7 +49,7 @@ test("diagnóstico: mostra rede local e a tela de impressoras aceita conexão Bl
     await expect(window.getByText("Nenhuma impressora configurada.")).toBeVisible();
 
     await window.getByRole("button", { name: "← Voltar" }).click();
-    await window.getByRole("button", { name: "Impressoras" }).click();
+    await window.getByRole("button", { name: "Configurar PDV" }).click();
     await expect(window.getByText("Impressoras (rede, Bluetooth e serial)")).toBeVisible();
 
     // Troca a Cozinha pra Bluetooth/serial: aparece o seletor de porta COM em vez de IP/porta.

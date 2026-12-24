@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { Produto } from "@castelinho/shared";
-import { formatCentavos } from "../lib/shared-runtime";
+import { correspondeComTolerancia, formatCentavos } from "../lib/shared-runtime";
+import { TextInput } from "./ui";
 
 export interface NovoProdutoInput {
   produtoId: number;
@@ -15,24 +16,33 @@ interface ProdutoGridProps {
 
 export default function ProdutoGrid({ produtos, onAdicionar }: ProdutoGridProps): JSX.Element {
   const [enviandoId, setEnviandoId] = useState<number | null>(null);
+  const [busca, setBusca] = useState("");
 
   async function adicionar(produto: Produto): Promise<void> {
     const preco = produto.precos[0];
     if (!preco) return;
     setEnviandoId(produto.id);
-    await onAdicionar({ produtoId: produto.id, tamanhoId: preco.tamanhoId, quantidade: 1 });
-    setEnviandoId(null);
+    try {
+      await onAdicionar({ produtoId: produto.id, tamanhoId: preco.tamanhoId, quantidade: 1 });
+    } finally {
+      setEnviandoId(null);
+    }
   }
 
-  const disponiveis = produtos.filter((produto) => produto.ativo && produto.disponivelHoje);
+  const disponiveis = produtos.filter((produto) => produto.ativo && produto.disponivelHoje && produto.precos.length > 0);
+  const filtrados = disponiveis.filter((produto) => !busca.trim() || correspondeComTolerancia(produto.nome, busca.trim()));
 
   if (disponiveis.length === 0) {
     return <p className="text-sm text-neutral-500">Nenhum item disponível nesta categoria.</p>;
   }
 
   return (
-    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
-      {disponiveis.map((produto) => {
+    <div className="space-y-4">
+      <TextInput type="search" aria-label="Buscar produto" placeholder="Buscar produto nesta categoria"
+        value={busca} onChange={(e) => setBusca(e.target.value)} className="max-w-sm" />
+      {filtrados.length === 0 && <p className="text-sm text-stone-600">Nenhum produto encontrado.</p>}
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(130px,1fr))] gap-3">
+      {filtrados.map((produto) => {
         const preco = produto.precos[0];
         return (
           <button
@@ -48,6 +58,7 @@ export default function ProdutoGrid({ produtos, onAdicionar }: ProdutoGridProps)
           </button>
         );
       })}
+      </div>
     </div>
   );
 }

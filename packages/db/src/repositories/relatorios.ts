@@ -1,4 +1,6 @@
 import type Database from "better-sqlite3";
+import type { RelatorioDiario } from "@castelinho/shared";
+import { resumoFinanceiro } from "./financeiro";
 import {
   calcularCurvaAbc,
   calcularFechamentoDoDia,
@@ -334,4 +336,71 @@ export function relatorioCancelamentosEDescontosPorOperador(db: Database.Databas
     ...linha,
     usuarioNome: nomeStmt.get(linha.usuarioId)?.nome ?? "Desconhecido",
   }));
+}
+
+function itensVendidosNoDia(db: Database.Database, inicio: string, fim: string): RelatorioDiario["itensVendidos"] {
+  const vendidos = db.prepare<[string, string], { tipo: string; tamanho_id: number | null; tamanho_nome: string; produto_nome: string; quantidade: number; total: number }>(`
+    SELECT ci.tipo, ci.tamanho_id, COALESCE(t.nome, 'Sem tamanho') AS tamanho_nome,
+      COALESCE(p.nome, 'Produto') AS produto_nome, SUM(ci.quantidade) AS quantidade,
+      SUM(ci.quantidade * ci.preco_unitario_centavos) AS total
+    FROM comanda_itens ci JOIN comandas c ON c.id=ci.comanda_id
+    LEFT JOIN tamanhos t ON t.id=ci.tamanho_id LEFT JOIN produtos p ON p.id=ci.produto_id
+    WHERE c.status='fechada' AND c.deleted_at IS NULL AND ci.cancelado_em IS NULL
+      AND c.fechada_em >= ? AND c.fechada_em < ?
+    GROUP BY ci.tipo, ci.tamanho_id, ci.produto_id ORDER BY t.ordem, p.nome
+  `).all(inicio, fim);
+  const pizzas = new Map<number | null, RelatorioDiario["itensVendidos"]["pizzasPorTamanho"][number]>();
+  for (const tamanho of db.prepare<[], { id: number; nome: string }>("SELECT id,nome FROM tamanhos WHERE ativo=1 AND fatias IS NOT NULL ORDER BY ordem").all()) {
+    pizzas.set(tamanho.id, { tamanhoId: tamanho.id, tamanhoNome: tamanho.nome, quantidade: 0, totalCentavos: 0 });
+  }
+  const produtosPorTamanho: RelatorioDiario["itensVendidos"]["produtosPorTamanho"] = [];
+  for (const item of vendidos) {
+    if (item.tipo === 'pizza') {
+      const linha = pizzas.get(item.tamanho_id) ?? { tamanhoId: item.tamanho_id, tamanhoNome: item.tamanho_nome, quantidade: 0, totalCentavos: 0 };
+      linha.quantidade += item.quantidade; linha.totalCentavos += item.total; pizzas.set(item.tamanho_id, linha);
+    } else produtosPorTamanho.push({ produtoNome: item.produto_nome, tamanhoNome: item.tamanho_nome, quantidade: item.quantidade, totalCentavos: item.total });
+  }
+  const saboresPorTamanho = db.prepare<[string, string], { saborNome: string; tamanhoNome: string; quantidadeEquivalente: number }>(`
+    SELECT s.nome AS saborNome, COALESCE(t.nome,'Sem tamanho') AS tamanhoNome,
+      SUM(ci.quantidade * isa.fracao) AS quantidadeEquivalente
+    FROM comanda_itens ci JOIN comandas c ON c.id=ci.comanda_id
+    JOIN item_sabores isa ON isa.comanda_item_id=ci.id JOIN sabores s ON s.id=isa.sabor_id
+    LEFT JOIN tamanhos t ON t.id=ci.tamanho_id
+    WHERE ci.tipo='pizza' AND ci.cancelado_em IS NULL AND c.status='fechada' AND c.deleted_at IS NULL
+      AND c.fechada_em >= ? AND c.fechada_em < ?
+    GROUP BY isa.sabor_id, ci.tamanho_id ORDER BY t.ordem, s.nome
+  `).all(inicio, fim);
+  const pizzasPorTamanho = [...pizzas.values()];
+  return { pizzasPorTamanho, produtosPorTamanho, saboresPorTamanho,
+    quantidadePizzas: pizzasPorTamanho.reduce((total, item) => total + item.quantidade, 0),
+    quantidadeProdutos: produtosPorTamanho.reduce((total, item) => total + item.quantidade, 0) };
+}
+
+export function relatorioDiario(db: Database.Database, dataIso: string): RelatorioDiario {
+  if (typeof dataIso !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(dataIso)) {
+    throw new Error("Escolha uma data válida para o relatório.");
+  }
+  const data = new Date(dataIso + "T12:00:00");
+  if (!Number.isFinite(data.getTime()) || dataLocalIso(data) !== dataIso) {
+    throw new Error("Escolha uma data válida para o relatório.");
+  }
+  const inicio = new Date(data.getFullYear(), data.getMonth(), data.getDate());
+  const fim = new Date(data.getFullYear(), data.getMonth(), data.getDate() + 1);
+  return db.transaction(() => {
+    const movimentos = db.prepare<[string, string], { tipo: string; total: number }>(
+      "SELECT tipo, SUM(valor_centavos) AS total FROM caixa_movimentos WHERE created_at >= ? AND created_at < ? GROUP BY tipo",
+    ).all(inicio.toISOString(), fim.toISOString());
+    const abertos = db.prepare<[string, string], { total: number }>(
+      "SELECT COUNT(*) AS total FROM comandas WHERE status = 'aberta' AND deleted_at IS NULL AND aberta_em >= ? AND aberta_em < ?",
+    ).get(inicio.toISOString(), fim.toISOString())!;
+    return {
+      dataIso, geradoEm: new Date().toISOString(),
+      vendas: relatorioFechamentoDoDia(db, dataIso),
+      financeiro: resumoFinanceiro(db, dataIso, dataIso),
+      suprimentosCentavos: movimentos.find((m) => m.tipo === "suprimento")?.total ?? 0,
+      sangriasCentavos: movimentos.find((m) => m.tipo === "sangria")?.total ?? 0,
+      pedidosAbertos: abertos.total,
+      itensVendidos: itensVendidosNoDia(db, inicio.toISOString(), fim.toISOString()),
+    };
+  })();
 }

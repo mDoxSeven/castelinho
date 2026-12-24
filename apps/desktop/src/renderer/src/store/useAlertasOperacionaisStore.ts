@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import type { AlertasOperacionais } from "@castelinho/shared";
+import { useSessionStore } from "./useSessionStore";
 
 interface AlertasOperacionaisState {
   alertas: AlertasOperacionais;
@@ -19,14 +20,15 @@ export const useAlertasOperacionaisStore = create<AlertasOperacionaisState>((set
   alertas: { comandasEsquecidas: [], itensProntosParados: [], impressoesFalhas: [], anomalias: [], estoqueBaixo: [] },
 
   iniciar() {
+    get().recarregar();
     if (iniciado) return;
     iniciado = true;
 
-    get().recarregar();
     setInterval(() => get().recarregar(), INTERVALO_MS);
   },
 
   recarregar() {
-    window.castelinho.alertas.buscarOperacionais().then((alertas) => set({ alertas }));
+    if (!useSessionStore.getState().usuario) return;
+    window.castelinho.alertas.buscarOperacionais().then((alertas) => set({ alertas })).catch(() => {});
   },
 }));

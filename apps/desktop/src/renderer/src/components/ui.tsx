@@ -192,7 +192,7 @@ export function PageHeader({
   right?: ReactNode;
 }): JSX.Element {
   return (
-    <header className="flex items-center justify-between gap-4 bg-castelinho-vermelho px-6 py-4 text-white shadow-sm">
+    <header className="flex items-center justify-between gap-4 bg-[#24201e] px-6 py-4 text-white shadow-sm">
       <div className="flex items-center gap-4">
         {onVoltar && (
           <Button variant="ghost-dark" onClick={onVoltar}>

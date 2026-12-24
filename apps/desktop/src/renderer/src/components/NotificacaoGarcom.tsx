@@ -1,3 +1,6 @@
+import {useComandaStore} from "../store/useComandaStore";
+import {useNavegacaoStore} from "../store/useNavegacaoStore";
+import { LuBellRing } from "react-icons/lu";
 import { useEffect, useRef } from "react";
 import { useGarcomStore } from "../store/useGarcomStore";
 import { tocarChamadoGarcom } from "../lib/som";
@@ -31,10 +34,10 @@ export default function NotificacaoGarcom(): JSX.Element | null {
           key={chamada.id}
           className="flex items-center gap-3 rounded-2xl bg-castelinho-verde px-4 py-3 text-white shadow-2xl ring-1 ring-black/5 animate-fade-in-up"
         >
-          <span className="text-2xl">🔔</span>
+          <LuBellRing aria-hidden className="h-6 w-6 shrink-0 text-amber-600" />
           <div className="flex-1">
             <p className="font-bold">
-              {chamada.numero != null ? `Mesa ${chamada.numero}` : "Mesa"} chamou o garçom
+              {chamada.comandaId ? `Novo pedido da mesa ${chamada.numero ?? chamada.mesaId}` : `${chamada.numero != null ? `Mesa ${chamada.numero}` : "Mesa"} chamou o garçom`}
             </p>
             <p className="text-xs text-white/80">
               {new Date(chamada.chamadoEm).toLocaleTimeString("pt-BR")}
@@ -42,10 +45,10 @@ export default function NotificacaoGarcom(): JSX.Element | null {
           </div>
           <button
             type="button"
-            onClick={() => atender(chamada.id)}
+            onClick={async () => { if(chamada.comandaId){await useComandaStore.getState().carregar(chamada.comandaId);useNavegacaoStore.getState().abrirComanda(chamada.comandaId);}atender(chamada.id); }}
             className="h-9 shrink-0 rounded-lg bg-white/20 px-3 text-sm font-semibold transition hover:bg-white/30"
           >
-            Atendido
+            {chamada.comandaId ? "Ver pedido" : "Atendido"}
           </button>
         </div>
       ))}

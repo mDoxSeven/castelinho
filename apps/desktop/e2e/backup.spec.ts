@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron as electron, expect, test } from "@playwright/test";
+import { configurarPin } from "./configurarPin";
 
 const MAIN_ENTRY = join(__dirname, "..", "out", "main", "index.js");
 
@@ -44,10 +45,12 @@ test("backup: o app já cria um backup automático ao abrir, e dá pra forçar o
       await window.getByRole("button", { name: digito, exact: true }).click();
     }
     await window.getByRole("button", { name: "Entrar" }).click();
+    await configurarPin(window);
     await expect(window.getByText("Mapa de mesas")).toBeVisible({ timeout: 15_000 });
 
-    await window.getByRole("button", { name: "Impressoras" }).click();
-    await expect(window.getByRole("heading", { name: "Backup do banco de dados" })).toBeVisible();
+    await window.getByRole("button", { name: "Configurar PDV" }).click();
+    await window.getByRole("button", { name: "Fazer ou restaurar backup" }).click();
+    await expect(window.getByRole("heading", { name: "Fazer ou restaurar backup" })).toBeVisible();
 
     // O backup automático do startup já deve aparecer na lista.
     await expect(window.getByText(/KB|MB/).first()).toBeVisible({ timeout: 10_000 });

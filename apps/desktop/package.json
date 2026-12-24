@@ -1,6 +1,6 @@
 {
   "name": "@castelinho/desktop",
-  "version": "0.1.0",
+  "version": "0.4.10",
   "private": true,
   "description": "Sistema de comandas e pedidos da Pizzaria Castelinho",
   "author": "Pizzaria Castelinho",
@@ -12,8 +12,8 @@
     "test:e2e": "node scripts/with-electron-gui-env.js playwright test",
     "typecheck": "tsc -b --noEmit",
     "fetch:binaries": "node -e \"require(require.resolve('electron/install.js'));require(require.resolve('esbuild/install.js'))\"",
-    "dist": "npm run build && electron-builder --win",
-    "dist:dir": "npm run build && electron-builder --win --dir"
+    "dist": "npm --prefix ../.. run build && electron-builder --win nsis --x64",
+    "dist:dir": "npm --prefix ../.. run build && electron-builder --win --x64 --dir"
   },
   "dependencies": {
     "@castelinho/core": "0.1.0",
@@ -26,13 +26,16 @@
     "bonjour-service": "^1.4.4",
     "electron-log": "^5.4.4",
     "fastify": "^5.0.0",
+    "nodemailer": "^10.6.0",
     "qrcode": "^1.5.4",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
+    "react-icons": "^5.5.0",
     "zustand": "^5.0.1"
   },
   "devDependencies": {
     "@playwright/test": "^1.48.2",
+    "@types/nodemailer": "^8.0.2",
     "@types/qrcode": "^1.5.6",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
@@ -52,13 +55,16 @@
     "copyright": "Copyright (C) Pizzaria Castelinho",
     "npmRebuild": false,
     "asar": false,
+    "compression": "maximum",
+    "afterPack": "../../scripts/aplicar-marca-windows.cjs",
     "directories": {
       "output": "dist",
       "buildResources": "build"
     },
     "files": [
       "out/**/*",
-      "package.json"
+      "package.json",
+      "!node_modules/react-icons{,/**/*}"
     ],
     "extraResources": [
       {
@@ -70,7 +76,9 @@
       "target": [
         {
           "target": "nsis",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         }
       ],
       "icon": "build/icon.png",
@@ -82,7 +90,14 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Castelinho PDV"
-    }
+      "shortcutName": "Castelinho PDV",
+      "uninstallDisplayName": "Castelinho PDV",
+      "installerLanguages": [
+        "pt_BR"
+      ],
+      "language": "1046",
+      "deleteAppDataOnUninstall": false
+    },
+    "artifactName": "Castelinho-PDV-Instalador-${version}-${arch}.${ext}"
   }
 }

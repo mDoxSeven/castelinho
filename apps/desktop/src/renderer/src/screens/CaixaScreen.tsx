@@ -1,9 +1,15 @@
+import RelatorioDiarioPainel from "../components/RelatorioDiarioPainel";
 import { useEffect, useState } from "react";
-import type { TipoMovimentoCaixa } from "@castelinho/shared";
+import type { FormaPagamento, TipoMovimentoCaixa } from "@castelinho/shared";
 import { formatCentavos, reaisParaCentavos } from "../lib/shared-runtime";
 import { useCaixaStore } from "../store/useCaixaStore";
 import { useNavegacaoStore } from "../store/useNavegacaoStore";
 import { Banner, Button, Card, PageHeader, TextInput } from "../components/ui";
+
+const FORMAS: Record<FormaPagamento, string> = {
+  dinheiro: "Dinheiro", credito: "Cartão de crédito", debito: "Cartão de débito",
+  pix: "Pix", online: "Pagamento online", fiado: "Contas a receber (fiado)", vale_refeicao: "Vale-refeição (histórico)",
+};
 
 const MOVIMENTO_LABEL: Record<TipoMovimentoCaixa, string> = {
   sangria: "Sangria (retirada)",
@@ -19,7 +25,6 @@ export default function CaixaScreen(): JSX.Element {
   const carregar = useCaixaStore((s) => s.carregar);
   const abrir = useCaixaStore((s) => s.abrir);
   const registrarMovimento = useCaixaStore((s) => s.registrarMovimento);
-  const buscarValorEsperado = useCaixaStore((s) => s.buscarValorEsperado);
   const fechar = useCaixaStore((s) => s.fechar);
   const limparErro = useCaixaStore((s) => s.limparErro);
 
@@ -33,6 +38,8 @@ export default function CaixaScreen(): JSX.Element {
 
   const [etapaFechamento, setEtapaFechamento] = useState<0 | 1 | 2>(0);
   const [valorContado, setValorContado] = useState("");
+  const [totalConfirmado, setTotalConfirmado] = useState(0);
+  const [totalPorForma, setTotalPorForma] = useState<{forma: FormaPagamento; totalCentavos: number}[]>([]);
   const [valorEsperado, setValorEsperado] = useState<number | null>(null);
   const [conferindo, setConferindo] = useState(false);
   const [fechando, setFechando] = useState(false);
@@ -95,10 +102,16 @@ export default function CaixaScreen(): JSX.Element {
       return;
     }
     setConferindo(true);
-    const esperado = await buscarValorEsperado();
-    setConferindo(false);
-    if (esperado == null) return;
-    setValorEsperado(esperado);
+    try {
+      const resultado = await window.castelinho.caixa.conferencia();
+      if (!resultado.ok) { useCaixaStore.setState({erro: resultado.mensagem}); return; }
+      setValorEsperado(resultado.dado.valorEsperadoCentavos);
+      setTotalConfirmado(resultado.dado.totalConfirmadoCentavos);
+      setTotalPorForma(resultado.dado.totalPorForma);
+    } catch {
+      useCaixaStore.setState({erro: "Falha ao consultar o fechamento. Tente novamente."});
+      return;
+    } finally { setConferindo(false); }
     setValorContado((valorCentavos / 100).toFixed(2));
     setEtapaFechamento(2);
   }
@@ -119,13 +132,14 @@ export default function CaixaScreen(): JSX.Element {
     }
   }
 
-  const diferenca = valorEsperado != null ? reaisParaCentavos(valorContado || "0") - valorEsperado : null;
+
 
   return (
     <div className="flex h-full flex-col bg-neutral-50">
-      <PageHeader title="Caixa" onVoltar={fecharTelaCaixa} />
+      <PageHeader title="Gerenciar caixa" onVoltar={fecharTelaCaixa} />
 
       <main className="flex-1 overflow-y-auto p-6">
+        <RelatorioDiarioPainel atualizacao={movimentos} />
         {erro && (
           <Banner tone="error" className="mb-4">
             {erro}{" "}
@@ -179,13 +193,13 @@ export default function CaixaScreen(): JSX.Element {
             </Card>
 
             <Card>
-              <h2 className="mb-3 text-base font-bold tracking-tight text-neutral-800">Sangria / suprimento</h2>
+              <h2 className="mb-3 text-base font-bold tracking-tight text-neutral-800">Registrar entrada ou retirada de dinheiro</h2>
               <div className="mb-4 flex gap-3">
                 <Button variant="neutral" className="flex-1" onClick={() => abrirFormularioMovimento("sangria")}>
-                  Sangria (retirar)
+                  Retirar dinheiro
                 </Button>
                 <Button variant="neutral" className="flex-1" onClick={() => abrirFormularioMovimento("suprimento")}>
-                  Suprimento (reforçar)
+                  Adicionar dinheiro
                 </Button>
               </div>
 
@@ -251,7 +265,8 @@ export default function CaixaScreen(): JSX.Element {
             </Card>
 
             <Card>
-              <h2 className="mb-3 text-base font-bold tracking-tight text-neutral-800">Fechar caixa</h2>
+              <details><summary className="cursor-pointer text-base font-bold tracking-tight text-neutral-800">Conferir dinheiro e encerrar caixa (opcional)</summary>
+              <p className="my-3 text-sm text-stone-600">Use quando quiser conferir a gaveta e encerrar esta sessão. O relatório diário pode ser consultado acima a qualquer momento.</p>
 
               {etapaFechamento === 0 && (
                 <Button className="w-full" onClick={iniciarFechamento}>
@@ -285,28 +300,30 @@ export default function CaixaScreen(): JSX.Element {
                 </div>
               )}
 
-              {etapaFechamento === 2 && valorEsperado != null && diferenca != null && (
+              {etapaFechamento === 2 && valorEsperado != null && (
                 <div className="space-y-3">
                   <div className="rounded-xl bg-neutral-50 p-3 text-sm">
+                    <h3 className="mb-2 font-bold">Pagamentos confirmados nesta sessão</h3>
+                    {totalPorForma.map((linha) => (
+                      <div key={linha.forma} className="flex justify-between gap-3 py-1">
+                        <span>{FORMAS[linha.forma]}</span>
+                        <strong>{formatCentavos(linha.totalCentavos)}</strong>
+                      </div>
+                    ))}
+                    {totalPorForma.length === 0 && <p>Nenhum pagamento registrado nesta sessão.</p>}
+                    <p className="my-2 text-xs text-neutral-500">O total soma todas as formas acima, incluindo fiado a receber. Dinheiro na gaveta é conferido abaixo.</p>
+
                     <div className="flex justify-between py-1">
                       <span className="text-neutral-500">Contado na gaveta</span>
                       <span className="font-semibold">{formatCentavos(reaisParaCentavos(valorContado))}</span>
                     </div>
                     <div className="flex justify-between py-1">
-                      <span className="text-neutral-500">Esperado pelo sistema</span>
+                      <span className="text-neutral-500">Esperado na gaveta (dinheiro)</span>
                       <span className="font-semibold">{formatCentavos(valorEsperado)}</span>
                     </div>
-                    <div
-                      className={`flex justify-between border-t border-neutral-200 py-1 pt-2 font-bold ${
-                        diferenca === 0
-                          ? "text-emerald-600"
-                          : diferenca > 0
-                            ? "text-amber-600"
-                            : "text-red-600"
-                      }`}
-                    >
-                      <span>{diferenca === 0 ? "Bateu certinho" : diferenca > 0 ? "Sobrando" : "Faltando"}</span>
-                      <span>{formatCentavos(Math.abs(diferenca))}</span>
+                    <div className="flex justify-between border-t border-neutral-200 py-1 pt-2 font-bold text-emerald-700">
+                      <span>Total confirmado</span>
+                      <span>{formatCentavos(totalConfirmado)}</span>
                     </div>
                   </div>
                   <div className="flex gap-2">
@@ -319,6 +336,7 @@ export default function CaixaScreen(): JSX.Element {
                   </div>
                 </div>
               )}
+            </details>
             </Card>
           </div>
         )}

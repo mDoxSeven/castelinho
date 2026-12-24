@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { openDatabase } from "./database";
-import { autenticarPorPin } from "./repositories/auth";
+import { alterarPinUsuario, autenticarPorPin, criarUsuario, definirUsuarioAtivo, listarUsuarios } from "./repositories/auth";
 import { buscarMesaPorId, listarMesas } from "./repositories/mesas";
 import { buscarCardapio } from "./repositories/cardapio";
 
@@ -86,6 +86,23 @@ describe("openDatabase", () => {
   });
 
   describe("autenticarPorPin", () => {
+  it("permite criar, suspender e redefinir o PIN de um operador sem reutilizar PINs", () => {
+    const db = openDatabase(":memory:");
+    try {
+      const administrador = listarUsuarios(db).find((usuario) => usuario.perfil === "administrador")!;
+      criarUsuario(db, { nome: "Operador de teste", perfil: "caixa", pin: "845329" }, administrador.id);
+      const operador = autenticarPorPin(db, "845329")!;
+      expect(operador.nome).toBe("Operador de teste");
+      definirUsuarioAtivo(db, operador.id, false);
+      expect(autenticarPorPin(db, "845329")).toBeNull();
+      expect(() => alterarPinUsuario(db, administrador, "845329")).toThrow("já está em uso");
+      alterarPinUsuario(db, operador, "954728");
+      definirUsuarioAtivo(db, operador.id, true);
+      expect(autenticarPorPin(db, "954728")?.id).toBe(operador.id);
+    } finally {
+      db.close();
+    }
+  });
     it("autentica o administrador seedado com o PIN correto", () => {
       const db = openDatabase(":memory:");
       const usuario = autenticarPorPin(db, "1010");

@@ -1,7 +1,16 @@
-import { ipcMain } from "electron";
+import { calcularResumoVendasCaixa, calcularValorEsperadoCaixa as valorEsperadoConferencia } from "@castelinho/db";
+import { vincularClienteDelivery } from "@castelinho/db";
+import { configurarPedido, listarDeliveryEmAndamento } from "@castelinho/db";
+import { ipcMain as electronIpc, type IpcMainInvokeEvent } from "electron";
+import { atualizarTamanho, editarItemCardapio } from "@castelinho/db";
+import { listarImpressorasWindows } from "./impressoraWindows";
+import { imprimirTeste } from "./printing";
 import {
   IPC,
   loginInputSchema,
+  acessoOperadorSchema,
+  novoOperadorSchema,
+  pinDeDemonstracao,
   type AbrirComandaPayload,
   type AceitarPedidoSugeridoResultado,
   type AjustarEstoqueInput,
@@ -73,12 +82,19 @@ import {
   type VerificarPedidoDuplicadoInput,
 } from "@castelinho/shared";
 import {
+  relatorioDiario,
   abrirCaixa,
   abrirComanda,
+  liberarMesa,
   aceitarPedidoSugerido,
   adicionarItemPizza,
   adicionarItemProduto,
   ajustarEstoque,
+  alterarPinUsuario,
+  buscarUsuarioPorId,
+  criarUsuario,
+  definirUsuarioAtivo,
+  listarUsuarios,
   atualizarPrecoAdicional,
   atualizarCliente,
   atualizarInsumo,
@@ -100,6 +116,8 @@ import {
   buscarPedidoDeSempre,
   calcularValorEsperadoCaixa,
   cancelarItem,
+  cancelarComanda,
+  definirBebidaPromocional,
   criarAdicional,
   criarBorda,
   criarCategoria,
@@ -159,19 +177,24 @@ import {
   verificarPedidoDuplicado,
   excluirLancamentoFuncionario,
 } from "@castelinho/db";
+import { buscarEmailRelatorios, salvarEmailRelatorios, testarEmailRelatorios, enviarRelatorioDiario } from "./emailRelatorios";
+import { gerarRelatorioDiarioPdf } from "./relatorioDiarioPdf";
 import { autostartAtivo, definirAutostart } from "./autostart";
 import { getDatabase } from "./db";
 import { abrirPastaDeLogs, definirNivelDeLog, nivelDeLogAtual } from "./logger";
 import { getUsuarioAtual, setUsuarioAtual } from "./session";
 import {
+  confirmarDadosEntrega,
   imprimirConta,
   imprimirCozinha,
   imprimirEntregador,
   imprimirFechamentoDoDia,
   imprimirFichaMesa,
   imprimirRecibo,
+  receberPagamento,
   imprimirRelatorioCaixa,
   obterOuFixarIpFicha,
+  urlFichaMesa,
   reimprimirJob,
 } from "./printing";
 import { exportarJanelaAtualComoPdf, salvarArquivoComDialogo } from "./exportacao";
@@ -184,8 +207,24 @@ import {
   restaurarBackup,
 } from "./backup";
 import { escanearImpressorasMdns, escanearImpressorasNaRede, listarIpsLocais, listarPortasSeriais } from "@castelinho/printing";
-import { broadcastRealtime, clientesConectadosRealtime } from "./realtime";
+import { broadcastRealtime, clientesConectadosRealtime, tokenRealtimeDesktop } from "./realtime";
 import { mdnsAtivo } from "./mdns";
+import { rendererPermitido } from "./rendererAccess";
+import { revogarSessoesEquipe } from "./garcomSessions";
+
+function permiteOperacaoDesktop(perfil: Usuario["perfil"], canal: string): boolean {
+  if (perfil === "administrador") return true;
+  if (canal.startsWith("backup:") || canal.startsWith("logs:") || canal.startsWith("usuarios:") ||
+      canal === IPC.configuracoesAutostartDefinir || canal === IPC.configuracoesAutostartStatus) return false;
+  if (perfil === "gerente") return true;
+  if (perfil !== "caixa") return false;
+  const canaisRelatorio: readonly string[] = [IPC.relatoriosDiario, IPC.relatoriosDiarioPdf, IPC.relatoriosDiarioEmail,
+    IPC.relatoriosEmailDestino, IPC.relatoriosImprimirFechamentoDoDia];
+  if (canaisRelatorio.includes(canal)) return true;
+  if (canal === IPC.cardapioBuscar || canal === IPC.configuracoesPrecificacao ||
+      canal === IPC.configuracoesServidor || canal === IPC.bairrosListar) return true;
+  return /^(mesas|comandas|caixa|impressao|clientes|pedidos-sugeridos|alertas-operacionais|entregas|combos):/.test(canal);
+}
 
 /** Operador precisa estar logado neste terminal para mexer em comandas. */
 function exigirUsuarioLogado(): Usuario {
@@ -227,7 +266,28 @@ async function paraResultadoAsync<T>(fn: () => Promise<T>): Promise<Resultado<T>
 }
 
 export function registerIpcHandlers(): void {
+  const ipcMain = {
+    handle<Args extends unknown[], Retorno>(
+      canal: string,
+      handler: (event: IpcMainInvokeEvent, ...args: Args) => Retorno,
+    ): void {
+      electronIpc.handle(canal, (event, ...args) => {
+        const frame = event.senderFrame;
+        if (!frame || frame.parent !== null || !rendererPermitido(frame.url)) {
+          throw new Error("Origem do terminal inválida.");
+        }
+        if (!canal.startsWith("auth:")) {
+          const usuario = exigirUsuarioLogado();
+          if (!permiteOperacaoDesktop(usuario.perfil, canal)) throw new Error("Operação restrita à gerência.");
+        }
+        return handler(event, ...(args as Args));
+      });
+    },
+  };
+  let falhasLogin = 0;
+  let bloqueadoAte = 0;
   ipcMain.handle(IPC.authLogin, (_event, payload): LoginResultado => {
+    if (Date.now() < bloqueadoAte) return { ok: false, mensagem: "Aguarde um minuto para tentar novamente." };
     const parsed = loginInputSchema.safeParse(payload);
     if (!parsed.success) {
       return { ok: false, mensagem: "PIN inválido. Use de 4 a 6 dígitos." };
@@ -236,7 +296,26 @@ export function registerIpcHandlers(): void {
     const db = getDatabase();
     const usuario = autenticarPorPin(db, parsed.data.pin);
     if (!usuario) {
+      if (++falhasLogin >= 5) {
+        falhasLogin = 0;
+        bloqueadoAte = Date.now() + 60_000;
+      }
       return { ok: false, mensagem: "PIN incorreto. Tente novamente." };
+    }
+    falhasLogin = 0;
+    if (pinDeDemonstracao(parsed.data.pin) && !parsed.data.novoPin) {
+      return { ok: false, precisaTrocarPin: true };
+    }
+    if (parsed.data.novoPin) {
+      try {
+        alterarPinUsuario(db, usuario, parsed.data.novoPin);
+        revogarSessoesEquipe(usuario.id);
+      } catch (erro) {
+        return { ok: false, precisaTrocarPin: true, mensagem: (erro as Error).message };
+      }
+    }
+    if (!["administrador", "gerente", "caixa"].includes(usuario.perfil)) {
+      return { ok: false, mensagem: "Use o terminal web do seu setor com seu PIN pessoal." };
     }
 
     setUsuarioAtual(usuario);
@@ -260,7 +339,39 @@ export function registerIpcHandlers(): void {
 
   ipcMain.handle(IPC.authSessaoAtual, (): Usuario | null => getUsuarioAtual());
 
+  ipcMain.handle(IPC.usuariosListar, () => paraResultado(() => listarUsuarios(getDatabase())));
+  ipcMain.handle(IPC.usuariosCriar, (_event, input: unknown) => paraResultado(() => {
+    const dados = novoOperadorSchema.safeParse(input);
+    if (!dados.success) throw new Error("Informe nome, perfil e PIN de seis dígitos.");
+    criarUsuario(getDatabase(), dados.data, exigirUsuarioLogado().id);
+  }));
+  ipcMain.handle(IPC.usuariosAtualizarAcesso, (_event, input: unknown) => paraResultado(() => {
+    const dados = acessoOperadorSchema.safeParse(input);
+    if (!dados.success) throw new Error("Confira os dados de acesso.");
+    const administrador = exigirUsuarioLogado();
+    const alteracao = dados.data;
+    const db = getDatabase();
+    const operador = buscarUsuarioPorId(db, alteracao.id);
+    if (!operador || operador.deletedAt) throw new Error("Operador não encontrado.");
+    if (operador.id === administrador.id) throw new Error("Altere seu PIN na tela de entrada.");
+    db.transaction(() => {
+      if (alteracao.acao === "ativo") definirUsuarioAtivo(db, operador.id, alteracao.ativo);
+      else alterarPinUsuario(db, operador, alteracao.pin);
+      registrarAuditoria(db, {
+        usuarioId: administrador.id, acao: "alterar_acesso_usuario", entidade: "usuario", entidadeId: operador.id,
+        detalhes: alteracao.acao === "ativo" ? { ativo: alteracao.ativo } : { pinAlterado: true },
+      });
+    })();
+    revogarSessoesEquipe(operador.id);
+  }));
+
   ipcMain.handle(IPC.mesasListar, (): Mesa[] => listarMesas(getDatabase()));
+  ipcMain.handle(IPC.mesasLiberar, (_event, mesaId: number, comandaId: number | null) => paraResultado(() => {
+    const usuario=exigirUsuarioLogado();
+    const resultado=liberarMesa(getDatabase(),mesaId,usuario.id,comandaId);
+    broadcastRealtime('mesa.liberada',{mesaId});
+    return resultado;
+  }));
 
   ipcMain.handle(IPC.cardapioBuscar, (): Cardapio => buscarCardapio(getDatabase()));
 
@@ -390,6 +501,11 @@ export function registerIpcHandlers(): void {
       }),
   );
 
+  ipcMain.handle(IPC.cardapioAtualizarTamanho, (_event, input: import("@castelinho/shared").AtualizarTamanhoInput): Resultado<void> =>
+    paraResultado(() => atualizarTamanho(getDatabase(),input,exigirUsuarioLogado().id)));
+  ipcMain.handle(IPC.cardapioEditarItem, (_event,tipo:string,id:number,nome:string,descricao?:string): Resultado<void> =>
+    paraResultado(() => editarItemCardapio(getDatabase(),tipo,id,nome,descricao,exigirUsuarioLogado().id)));
+
   ipcMain.handle(
     IPC.cardapioDefinirDisponibilidadeHoje,
     (_event, tipo: "sabor" | "produto", id: number, disponivel: boolean): Resultado<void> =>
@@ -424,8 +540,9 @@ export function registerIpcHandlers(): void {
       }),
   );
 
-  ipcMain.handle(IPC.configuracoesServidor, (): { porta: number } => ({
+  ipcMain.handle(IPC.configuracoesServidor, () => ({
     porta: Number(lerConfiguracaoOuPadrao(getDatabase(), "server.port", "8420")),
+    tokenRealtime: tokenRealtimeDesktop,
   }));
 
   ipcMain.handle(IPC.configuracoesAutostartStatus, (): boolean => autostartAtivo());
@@ -492,6 +609,51 @@ export function registerIpcHandlers(): void {
       }),
   );
 
+  ipcMain.handle(IPC.comandasVincularCliente, (_event, id: number, clienteId: number, enderecoId: number) => paraResultado(() => {
+    const usuario = exigirUsuarioLogado();
+    const pedido = vincularClienteDelivery(getDatabase(),id,clienteId,enderecoId,usuario.id);
+    broadcastRealtime("item.status_mudou",{comandaId:id});
+    return pedido;
+  }));
+  ipcMain.handle(IPC.caixaConferencia, () => paraResultado(() => {
+    exigirUsuarioLogado();
+    const db = getDatabase();
+    return db.transaction(() => {
+      const sessao = buscarCaixaAberta(db);
+      if (!sessao) throw new Error("Abra o caixa para conferir.");
+      const resumo = calcularResumoVendasCaixa(db,sessao.id);
+      return {
+        valorEsperadoCentavos: valorEsperadoConferencia(db,sessao.id),
+        totalConfirmadoCentavos: resumo.totalVendidoCentavos,
+        totalPorForma: resumo.totalPorForma,
+        totalRecebidoDinheiroCentavos: resumo.totalPorForma.filter(p => p.forma === "dinheiro").reduce((soma,p) => soma+p.totalCentavos,0),
+      };
+    })();
+  }));
+  ipcMain.handle(IPC.comandasConfigurar, (_event, id: number, pagamento: import("@castelinho/shared").FormaPagamento | null, etapa: import("@castelinho/shared").EtapaEntrega) => paraResultado(() => {
+    const usuario = exigirUsuarioLogado();
+    const pedido = configurarPedido(getDatabase(), id, pagamento, etapa, usuario.id);
+    broadcastRealtime("item.status_mudou", { comandaId: id });
+    return pedido;
+  }));
+  ipcMain.handle(IPC.comandasDeliveryAndamento, () => {
+    exigirUsuarioLogado();
+    return listarDeliveryEmAndamento(getDatabase());
+  });
+
+  ipcMain.handle(IPC.comandasBebidaPromocional, (_event, comandaId: number, escolha: "guarana" | "coca" | "sem"): Resultado<ComandaComItens> => paraResultado(() => {
+    const usuario = exigirUsuarioLogado();
+    const comanda = definirBebidaPromocional(getDatabase(), comandaId, escolha, usuario.id);
+    broadcastRealtime("item.status_mudou", { comandaId });
+    return comanda;
+  }));
+
+  ipcMain.handle(IPC.comandasCancelar, (_event, comandaId: number, motivo: string): Resultado<void> => paraResultado(() => {
+    const usuario = exigirUsuarioLogado();
+    cancelarComanda(getDatabase(), comandaId, motivo, usuario.id);
+    broadcastRealtime("comanda.fechada", { comandaId });
+  }));
+
   ipcMain.handle(
     IPC.comandasCancelarItem,
     (_event, itemId: number, motivo: string): Resultado<void> =>
@@ -518,16 +680,7 @@ export function registerIpcHandlers(): void {
     (_event, input: FecharComandaInput): Promise<Resultado<FechamentoComandaResultado>> =>
       paraResultadoAsync(async () => {
         const usuario = exigirUsuarioLogado();
-        const resultado = fecharComanda(getDatabase(), input, usuario.id);
-        broadcastRealtime("comanda.fechada", { comandaId: resultado.comanda.id });
-
-        try {
-          await imprimirRecibo(getDatabase(), resultado.comanda.id, resultado);
-        } catch {
-          // Impressão é melhor-esforço (seção 7.1): a comanda já fechou e o
-          // pagamento já está registrado — sem impressora de caixa configurada
-          // ainda, o operador só não recebe o cupom impresso agora.
-        }
+        const resultado = await receberPagamento(getDatabase(), input, usuario.id, (comandaId) => broadcastRealtime("comanda.fechada", { comandaId }));
 
         return resultado;
       }),
@@ -620,15 +773,23 @@ export function registerIpcHandlers(): void {
     IPC.impressorasListarPortasSeriais,
     (): Promise<PortaSerialEncontrada[]> => listarPortasSeriais(),
   );
+  ipcMain.handle(IPC.impressorasListarWindows, (): Promise<import("@castelinho/shared").ImpressoraWindows[]> => listarImpressorasWindows());
+  ipcMain.handle(IPC.impressorasTestar, (_event,destino:import("@castelinho/shared").DestinoImpressora):Promise<Resultado<ImprimirResultado>> =>
+    paraResultadoAsync(() => imprimirTeste(getDatabase(),destino)));
 
   ipcMain.handle(
     IPC.impressaoImprimirCozinha,
-    (_event, comandaId: number): Promise<Resultado<ImprimirResultado>> =>
+    (_event, comandaId: number, dados?: import("@castelinho/shared").DadosEntregaInput): Promise<Resultado<ImprimirResultado>> =>
       paraResultadoAsync(() => {
         exigirUsuarioLogado();
-        return imprimirCozinha(getDatabase(), comandaId);
+        return imprimirCozinha(getDatabase(), comandaId, dados);
       }),
   );
+
+  ipcMain.handle(IPC.impressaoSalvarDadosNota, (_event, comandaId: number, dados: DadosEntregaInput) => paraResultado(() => {
+    exigirUsuarioLogado();
+    return confirmarDadosEntrega(getDatabase(), comandaId, dados);
+  }));
 
   ipcMain.handle(
     IPC.impressaoImprimirConta,
@@ -658,6 +819,8 @@ export function registerIpcHandlers(): void {
   );
 
   ipcMain.handle(IPC.impressaoListarFila, (): FilaImpressaoJob[] => listarFila(getDatabase()));
+  ipcMain.handle(IPC.impressaoUrlFichaMesa, (_event, mesaId: number): Resultado<string> =>
+    paraResultado(() => urlFichaMesa(getDatabase(), mesaId)));
 
   ipcMain.handle(
     IPC.impressaoReimprimir,
@@ -932,6 +1095,24 @@ export function registerIpcHandlers(): void {
       paraResultadoAsync(() => exportarJanelaAtualComoPdf(nomeSugerido)),
   );
 
+  ipcMain.handle(IPC.emailRelatoriosBuscar, () => buscarEmailRelatorios(getDatabase()));
+  ipcMain.handle(IPC.emailRelatoriosSalvar, (_event, input: unknown) => paraResultado(() => {
+    salvarEmailRelatorios(getDatabase(), input, exigirUsuarioLogado().id);
+  }));
+  ipcMain.handle(IPC.emailRelatoriosTestar, () => paraResultadoAsync(() => testarEmailRelatorios(getDatabase())));
+  ipcMain.handle(IPC.relatoriosDiario, (_event, dataIso: string) =>
+    paraResultado(() => relatorioDiario(getDatabase(), dataIso)));
+  ipcMain.handle(IPC.relatoriosEmailDestino, () => buscarEmailRelatorios(getDatabase()).destinatario);
+  ipcMain.handle(IPC.relatoriosDiarioPdf, (_event, dataIso: string) => paraResultadoAsync(async () => {
+    const relatorio = relatorioDiario(getDatabase(), dataIso);
+    const pdf = await gerarRelatorioDiarioPdf(relatorio);
+    return salvarArquivoComDialogo(`Castelinho-Relatorio-${dataIso}.pdf`, pdf);
+  }));
+  ipcMain.handle(IPC.relatoriosDiarioEmail, (_event, dataIso: string) => paraResultadoAsync(async () => {
+    const relatorio = relatorioDiario(getDatabase(), dataIso);
+    return enviarRelatorioDiario(getDatabase(), relatorio, exigirUsuarioLogado().id);
+  }));
+
   ipcMain.handle(IPC.estoqueListarInsumos, (): StatusInsumo[] => statusDosInsumos(getDatabase()));
 
   ipcMain.handle(
@@ -987,7 +1168,8 @@ export function registerIpcHandlers(): void {
 
   ipcMain.handle(
     IPC.estoqueListarMovimentos,
-    (_event, filtros = {}): MovimentoEstoqueRelatorio[] => listarMovimentosEstoque(getDatabase(), filtros),
+    (_event, filtros: Parameters<typeof listarMovimentosEstoque>[1] = {}): MovimentoEstoqueRelatorio[] =>
+      listarMovimentosEstoque(getDatabase(), filtros),
   );
 
   ipcMain.handle(

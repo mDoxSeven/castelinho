@@ -1,31 +1,33 @@
+import OperacaoPedido from "../components/OperacaoPedido";
 import { useEffect, useState } from "react";
-import type { EntregaRoteirizada } from "@castelinho/shared";
+import type { Comanda, EntregaRoteirizada } from "@castelinho/shared";
 import { useComandaStore } from "../store/useComandaStore";
 import { useNavegacaoStore } from "../store/useNavegacaoStore";
-import { Badge, Button, Card, EmptyState, PageHeader } from "../components/ui";
+import { Button, Card, EmptyState, PageHeader } from "../components/ui";
 
-/**
- * Roteirização simples de entrega (seção 6, item 9): sugestão de ordem de
- * saída agrupando por bairro — sempre recusável, o operador manda entregar
- * na ordem que quiser, isso aqui só evita ir e voltar na mesma região.
- */
 export default function EntregasScreen(): JSX.Element {
   const fecharEntregas = useNavegacaoStore((s) => s.fecharEntregas);
   const carregarComanda = useComandaStore((s) => s.carregar);
   const abrirComandaNaTela = useNavegacaoStore((s) => s.abrirComanda);
 
-  const [fila, setFila] = useState<EntregaRoteirizada[]>([]);
+  const [fila, setFila] = useState<Comanda[]>([]);
+  const [rotas, setRotas] = useState<EntregaRoteirizada[]>([]);
+  const [erro, setErro] = useState("");
   const [carregando, setCarregando] = useState(true);
 
   function carregar(): void {
-    window.castelinho.entregas.listarFila().then((lista) => {
-      setFila(lista);
-      setCarregando(false);
-    });
+    Promise.all([window.castelinho.comandas.deliveryEmAndamento(), window.castelinho.entregas.listarFila()]).then(([pedidos, listaRotas]) => {
+      setFila(pedidos);
+      setRotas(listaRotas);
+      setErro("");
+    }).catch(() => setErro("Falha ao carregar entregas. Tente atualizar."))
+      .finally(() => setCarregando(false));
   }
 
   useEffect(() => {
     carregar();
+    const intervalo = window.setInterval(carregar, 5000);
+    return () => window.clearInterval(intervalo);
   }, []);
 
   async function verComanda(comandaId: number): Promise<void> {
@@ -36,8 +38,8 @@ export default function EntregasScreen(): JSX.Element {
   return (
     <div className="flex h-full flex-col bg-neutral-50">
       <PageHeader
-        title="Fila de entregas"
-        subtitle="Ordem sugerida de saída, agrupada por bairro"
+        title="Ver entregas"
+        subtitle="Acompanhe o preparo e atualize a entrega"
         onVoltar={fecharEntregas}
         right={
           <Button variant="ghost-dark" onClick={carregar}>
@@ -47,32 +49,24 @@ export default function EntregasScreen(): JSX.Element {
       />
 
       <main className="flex-1 overflow-auto p-6">
+        {erro && <p role="alert" className="text-red-700">{erro}</p>}
         {carregando ? (
           <p className="text-neutral-500">Carregando…</p>
         ) : fila.length === 0 ? (
-          <EmptyState>Nenhuma entrega pronta pra sair agora.</EmptyState>
+          <EmptyState>Nenhuma entrega em andamento.</EmptyState>
         ) : (
           <div className="mx-auto max-w-2xl space-y-3">
             {fila.map((entrega) => (
-              <Card key={entrega.comandaId} className="flex items-center justify-between gap-4">
+              <Card key={entrega.id} className="flex items-center justify-between gap-4">
                 <div className="flex items-center gap-4">
-                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-castelinho-vermelho text-lg font-bold text-white">
-                    {entrega.posicao}
-                  </span>
-                  <div>
-                    <p className="font-semibold text-neutral-800">
-                      {entrega.clienteNome ?? "Cliente"}
-                      {entrega.bairro && (
-                        <span className="ml-2">
-                          <Badge tone="info">{entrega.bairro}</Badge>
-                        </span>
-                      )}
-                    </p>
-                    <p className="text-sm text-neutral-500">{entrega.endereco ?? "Endereço não informado"}</p>
-                    <p className="mt-0.5 text-xs text-neutral-400">{entrega.motivo}</p>
+                  <div><p className="font-bold">Pedido #{entrega.id}</p>
+                    <p className="text-sm">{rotas.find(r => r.comandaId === entrega.id)?.clienteNome}</p>
+                    <p className="text-sm">{rotas.find(r => r.comandaId === entrega.id)?.endereco}</p>
+                    <p className="text-xs">{rotas.find(r => r.comandaId === entrega.id)?.motivo}</p>
+                    <OperacaoPedido pedido={entrega} atualizar={carregar} />
                   </div>
                 </div>
-                <Button variant="ghost" size="sm" onClick={() => verComanda(entrega.comandaId)}>
+                <Button variant="ghost" size="sm" onClick={() => verComanda(entrega.id)}>
                   Ver comanda
                 </Button>
               </Card>

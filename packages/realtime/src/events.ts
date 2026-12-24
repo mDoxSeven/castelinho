@@ -6,9 +6,13 @@
 export const EVENTOS_REALTIME = [
   "item.lancado",
   "item.status_mudou",
+  "item.cancelado",
+  "painel.atualizado",
   "comanda.aberta",
   "comanda.fechada",
+  "mesa.liberada",
   "garcom.chamado",
+  "garcom.pedido_lancado",
   "pedido_sugerido.criado",
   "pedido_sugerido.aceito",
   "pedido_sugerido.recusado",
@@ -21,5 +25,6 @@ export interface EventoRealtime {
   itemId?: number;
   mesaId?: number;
   pedidoId?: number;
+  usuarioId?: number;
   emitidoEm: string;
 }

@@ -150,7 +150,7 @@ export default function ClientesScreen(): JSX.Element {
 
   return (
     <div className="flex h-full flex-col bg-neutral-50">
-      <PageHeader title="Clientes" onVoltar={fecharClientes} />
+      <PageHeader title="Buscar e cadastrar clientes" onVoltar={fecharClientes} />
 
       <div className="flex flex-1 overflow-hidden">
         <div className="flex w-96 flex-col border-r border-neutral-200 bg-white">

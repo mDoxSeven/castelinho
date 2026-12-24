@@ -1,3 +1,4 @@
+import { LuBellRing } from "react-icons/lu";
 import { useEffect, useRef, useState } from "react";
 import type { Cardapio, ItemSugeridoInput, PedidoSugerido } from "@castelinho/shared";
 import { usePedidosSugeridosStore } from "../store/usePedidosSugeridosStore";
@@ -39,6 +40,7 @@ export default function NotificacaoPedidoSugerido(): JSX.Element | null {
   const abrirComandaNaTela = useNavegacaoStore((s) => s.abrirComanda);
   const quantidadeAnterior = useRef(0);
   const [processandoId, setProcessandoId] = useState<number | null>(null);
+  const [falha, setFalha] = useState<{ pedidoId: number; mensagem: string } | null>(null);
 
   useEffect(() => {
     iniciar();
@@ -52,18 +54,33 @@ export default function NotificacaoPedidoSugerido(): JSX.Element | null {
 
   async function handleAceitar(pedido: PedidoSugerido): Promise<void> {
     setProcessandoId(pedido.id);
-    const resultado = await aceitar(pedido.id);
-    setProcessandoId(null);
-    if (resultado) {
-      await carregarComanda(resultado.comandaId);
-      abrirComandaNaTela(resultado.comandaId);
+    setFalha(null);
+    try {
+      const resultado = await aceitar(pedido.id);
+      if (!resultado.ok) {
+        setFalha({ pedidoId: pedido.id, mensagem: resultado.mensagem });
+        return;
+      }
+      await carregarComanda(resultado.dado.comandaId);
+      abrirComandaNaTela(resultado.dado.comandaId);
+    } catch {
+      setFalha({ pedidoId: pedido.id, mensagem: "Falha ao aceitar o pedido. Confira a comanda antes de tentar novamente." });
+    } finally {
+      setProcessandoId(null);
     }
   }
 
   async function handleRecusar(pedido: PedidoSugerido): Promise<void> {
     setProcessandoId(pedido.id);
-    await recusar(pedido.id);
-    setProcessandoId(null);
+    setFalha(null);
+    try {
+      const resultado = await recusar(pedido.id);
+      if (!resultado.ok) setFalha({ pedidoId: pedido.id, mensagem: resultado.mensagem });
+    } catch {
+      setFalha({ pedidoId: pedido.id, mensagem: "Falha ao recusar o pedido." });
+    } finally {
+      setProcessandoId(null);
+    }
   }
 
   if (pendentes.length === 0) return null;
@@ -77,7 +94,7 @@ export default function NotificacaoPedidoSugerido(): JSX.Element | null {
         >
           <div className="mb-2 flex items-center justify-between">
             <p className="font-bold text-neutral-800">
-              🔔 {pedido.mesaNumero != null ? `Mesa ${pedido.mesaNumero}` : "Mesa"} mandou um pedido
+              <LuBellRing aria-hidden className="mr-1 inline-block h-4 w-4 text-amber-600" /> {pedido.mesaNumero != null ? `Mesa ${pedido.mesaNumero}` : "Mesa"} mandou um pedido
             </p>
             <span className="text-xs text-neutral-400">
               {new Date(pedido.criadoEm).toLocaleTimeString("pt-BR")}
@@ -91,11 +108,12 @@ export default function NotificacaoPedidoSugerido(): JSX.Element | null {
           <p className="mb-3 text-sm font-semibold text-castelinho-vermelho">
             Total estimado: {formatCentavos(pedido.totalEstimadoCentavos)}
           </p>
+          {falha?.pedidoId === pedido.id && <p role="alert" className="mb-3 text-sm text-red-800">{falha.mensagem}</p>}
           <div className="flex gap-2">
             <button
               type="button"
               onClick={() => handleRecusar(pedido)}
-              disabled={processandoId === pedido.id}
+              disabled={processandoId != null}
               className="h-10 flex-1 rounded-xl bg-neutral-200 text-sm font-semibold text-neutral-700 transition hover:bg-neutral-300 disabled:opacity-50"
             >
               Recusar
@@ -103,7 +121,7 @@ export default function NotificacaoPedidoSugerido(): JSX.Element | null {
             <button
               type="button"
               onClick={() => handleAceitar(pedido)}
-              disabled={processandoId === pedido.id}
+              disabled={processandoId != null}
               className="h-10 flex-1 rounded-xl bg-castelinho-verde text-sm font-semibold text-white transition hover:bg-castelinho-verde-escuro disabled:opacity-50"
             >
               {processandoId === pedido.id ? "…" : "Aceitar"}

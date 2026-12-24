@@ -1,10 +1,12 @@
-import { useEffect, useState } from "react";
+import { LuX } from "react-icons/lu";
+import { useEffect, useRef, useState } from "react";
 import type { BairroTaxa, Cliente, Endereco, PedidoDeSempre } from "@castelinho/shared";
 import { formatCentavos } from "../lib/shared-runtime";
 import { useComandaStore } from "../store/useComandaStore";
 import { Banner, Button, Field, Select, TextInput } from "./ui";
 
 interface AbrirDeliveryModalProps {
+  comandaId?: number;
   onFechar: () => void;
   onAberto: (comandaId: number) => void;
 }
@@ -15,13 +17,17 @@ interface AbrirDeliveryModalProps {
  * cliente novo, e deixa escolher um endereço salvo ou cadastrar um novo —
  * a taxa do bairro escolhido é congelada na comanda pelo backend.
  */
-export default function AbrirDeliveryModal({ onFechar, onAberto }: AbrirDeliveryModalProps): JSX.Element {
+export default function AbrirDeliveryModal({ comandaId: pedidoExistenteId, onFechar, onAberto }: AbrirDeliveryModalProps): JSX.Element {
   const abrirDelivery = useComandaStore((s) => s.abrirDelivery);
   const adicionarPizza = useComandaStore((s) => s.adicionarPizza);
   const adicionarProduto = useComandaStore((s) => s.adicionarProduto);
 
   const [bairros, setBairros] = useState<BairroTaxa[]>([]);
   const [telefone, setTelefone] = useState("");
+  const [termoBusca, setTermoBusca] = useState("");
+  const [encontrados, setEncontrados] = useState<Cliente[]>([]);
+  const [novoCliente, setNovoCliente] = useState(false);
+  const consulta = useRef(0);
   const [buscando, setBuscando] = useState(false);
   const [buscou, setBuscou] = useState(false);
   const [cliente, setCliente] = useState<Cliente | null>(null);
@@ -37,28 +43,50 @@ export default function AbrirDeliveryModal({ onFechar, onAberto }: AbrirDelivery
     window.castelinho.bairros.listar().then((lista) => setBairros(lista.filter((b) => b.ativo)));
   }, []);
 
+  async function abrirOuVincular(clienteId: number, enderecoId: number): Promise<number | null> {
+    if (pedidoExistenteId == null) return abrirDelivery(clienteId, enderecoId);
+    try {
+      const resultado = await window.castelinho.comandas.vincularCliente(pedidoExistenteId, clienteId, enderecoId);
+      if (!resultado.ok) { setErro(resultado.mensagem); return null; }
+      await useComandaStore.getState().carregar(pedidoExistenteId);
+      return pedidoExistenteId;
+    } catch {
+      setErro("Falha ao vincular o cliente. Tente novamente.");
+      return null;
+    }
+  }
+
   async function buscar(): Promise<void> {
-    if (telefone.trim().length === 0) return;
+    if (termoBusca.trim().length === 0) return;
+    const numero = ++consulta.current;
     setBuscando(true);
     setErro(null);
-    const encontrado = await window.castelinho.clientes.buscarPorTelefone(telefone);
-    setCliente(encontrado);
-    setBuscou(true);
+    setCliente(null); setEnderecos([]); setEnderecoSelecionadoId(null); setPedidoDeSempre(null); setNovoCliente(false);
+    try {
+      const lista = await window.castelinho.clientes.buscar(termoBusca.trim());
+      if (numero !== consulta.current) return;
+      setEncontrados(lista); setBuscou(true);
+    } catch {
+      if (numero === consulta.current) setErro("Não foi possível buscar os clientes.");
+    } finally { if (numero === consulta.current) setBuscando(false); }
+  }
 
-    if (encontrado) {
+  async function selecionarCliente(encontrado: Cliente): Promise<void> {
+    const numero = ++consulta.current;
+    setBuscando(true); setErro(null); setEnderecos([]); setEnderecoSelecionadoId(null); setPedidoDeSempre(null);
+    setCliente(encontrado);
+    setTelefone(encontrado.telefone);
+    try {
       const [lista, deSempre] = await Promise.all([
         window.castelinho.clientes.listarEnderecos(encontrado.id),
         window.castelinho.clientes.buscarPedidoDeSempre(encontrado.id),
       ]);
+      if (numero !== consulta.current) return;
       setEnderecos(lista);
       setEnderecoSelecionadoId(lista[0]?.id ?? "novo");
       setPedidoDeSempre(deSempre);
-    } else {
-      setEnderecos([]);
-      setEnderecoSelecionadoId("novo");
-      setPedidoDeSempre(null);
-    }
-    setBuscando(false);
+    } catch { if (numero === consulta.current) setErro("Não foi possível carregar os endereços. Selecione o cliente novamente."); }
+    finally { if (numero === consulta.current) setBuscando(false); }
   }
 
   /** "O de sempre" (seção 6, item 4) — abre a comanda e já lança de uma vez a combinação que mais se repete pra esse cliente. */
@@ -67,7 +95,7 @@ export default function AbrirDeliveryModal({ onFechar, onAberto }: AbrirDelivery
 
     setErro(null);
     setEnviando(true);
-    const comandaId = await abrirDelivery(cliente.id, enderecoSelecionadoId);
+    const comandaId = await abrirOuVincular(cliente.id, enderecoSelecionadoId);
     if (comandaId == null) {
       setEnviando(false);
       return;
@@ -95,6 +123,9 @@ export default function AbrirDeliveryModal({ onFechar, onAberto }: AbrirDelivery
 
   async function confirmar(): Promise<void> {
     setErro(null);
+    if (buscando || enviando || enderecoSelecionadoId == null || (!cliente && !novoCliente)) return;
+    if (!cliente && telefone.replace(/\D/g, "").length < 10) { setErro("Informe o telefone com DDD do novo cliente."); return; }
+    if (enderecoSelecionadoId === "novo" && !novoEndereco.endereco.trim()) { setErro("Informe o endereço."); return; }
 
     let clienteId = cliente?.id;
     if (clienteId == null) {
@@ -110,6 +141,8 @@ export default function AbrirDeliveryModal({ onFechar, onAberto }: AbrirDelivery
         return;
       }
       clienteId = resultadoCliente.dado.id;
+      setCliente(resultadoCliente.dado);
+      setNovoCliente(false);
     }
 
     let enderecoId: number;
@@ -137,7 +170,7 @@ export default function AbrirDeliveryModal({ onFechar, onAberto }: AbrirDelivery
     }
 
     setEnviando(true);
-    const comandaId = await abrirDelivery(clienteId, enderecoId);
+    const comandaId = await abrirOuVincular(clienteId, enderecoId);
     setEnviando(false);
     if (comandaId != null) onAberto(comandaId);
   }
@@ -154,28 +187,31 @@ export default function AbrirDeliveryModal({ onFechar, onAberto }: AbrirDelivery
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-neutral-900/50 p-4 backdrop-blur-[2px]">
       <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white shadow-xl">
         <header className="flex items-center justify-between border-b border-neutral-200 px-5 py-4">
-          <h2 className="text-lg font-bold text-neutral-800">Novo pedido delivery</h2>
-          <button type="button" onClick={onFechar} className="text-neutral-400 hover:text-neutral-600">
-            ✕
+          <h2 className="text-lg font-bold text-neutral-800">{pedidoExistenteId != null ? "Vincular cliente ao pedido" : "Fazer pedido para entrega"}</h2>
+          <button type="button" onClick={onFechar} aria-label="Fechar" className="text-neutral-400 hover:text-neutral-600">
+            <LuX aria-hidden className="h-5 w-5" />
           </button>
         </header>
 
         <div className="space-y-4 p-5">
           {erro && <Banner tone="error">{erro}</Banner>}
 
-          <Field label="Telefone do cliente">
+          <Field label="Nome ou telefone do cliente">
             <div className="flex gap-2">
               <TextInput
-                value={telefone}
+                value={termoBusca}
+                disabled={enviando}
                 onChange={(e) => {
-                  setTelefone(e.target.value);
+                  ++consulta.current;
+                  setTermoBusca(e.target.value);
+                  setBuscando(false); setCliente(null); setEnderecos([]); setEnderecoSelecionadoId(null); setEncontrados([]); setNovoCliente(false);
                   setBuscou(false);
                 }}
                 onKeyDown={(e) => e.key === "Enter" && buscar()}
-                placeholder="(11) 90000-0000"
+                placeholder="Ex.: Marcos ou (11) 90000-0000"
                 className="flex-1"
               />
-              <Button onClick={buscar} disabled={buscando || telefone.trim().length === 0}>
+              <Button onClick={buscar} disabled={buscando || enviando || termoBusca.trim().length === 0}>
                 {buscando ? "Buscando…" : "Buscar"}
               </Button>
             </div>
@@ -183,6 +219,13 @@ export default function AbrirDeliveryModal({ onFechar, onAberto }: AbrirDelivery
 
           {buscou && (
             <>
+              <div className="space-y-2">
+                {encontrados.map((item) => <button key={item.id} type="button" disabled={buscando || enviando} onClick={() => { setNovoCliente(false); void selecionarCliente(item); }} className={`block w-full rounded-lg border p-3 text-left ${cliente?.id === item.id ? "border-emerald-600 bg-emerald-50" : "border-neutral-200"}`}>
+                  <strong>{item.nome}</strong><span className="ml-2 text-sm text-neutral-500">{item.telefone}</span>
+                </button>)}
+                {!encontrados.length && <p className="text-sm text-neutral-500">Nenhum cliente encontrado.</p>}
+                <Button variant="ghost" disabled={buscando || enviando} onClick={() => { ++consulta.current; setNovoCliente(true); setCliente(null); setEnderecos([]); setPedidoDeSempre(null); setEnderecoSelecionadoId("novo"); setTelefone(/^\+?[\d\s()\-]+$/.test(termoBusca) ? termoBusca : ""); setNomeNovoCliente(/\p{L}/u.test(termoBusca) ? termoBusca : ""); }}>Cadastrar novo cliente</Button>
+              </div>
               {cliente && (
                 <Banner tone="success">
                   Cliente encontrado: <strong>{cliente.nome}</strong>
@@ -199,12 +242,12 @@ export default function AbrirDeliveryModal({ onFechar, onAberto }: AbrirDelivery
                     </p>
                   </div>
                   <Button variant="secondary" size="sm" onClick={abrirComPedidoDeSempre} disabled={enviando}>
-                    {enviando ? "Abrindo…" : "Pedir o de sempre"}
+                    {enviando ? "Abrindo…" : "Repetir pedido habitual"}
                   </Button>
                 </div>
               )}
 
-              {!cliente && (
+              {novoCliente && !cliente && (
                 <div>
                   <Banner tone="warning" className="mb-2">
                     Cliente novo — informe o nome pra cadastrar.
@@ -214,6 +257,7 @@ export default function AbrirDeliveryModal({ onFechar, onAberto }: AbrirDelivery
                     onChange={(e) => setNomeNovoCliente(e.target.value)}
                     placeholder="Nome do cliente"
                   />
+                  <TextInput value={telefone} onChange={(e) => setTelefone(e.target.value)} placeholder="Telefone com DDD" className="mt-2" />
                 </div>
               )}
 
@@ -278,8 +322,8 @@ export default function AbrirDeliveryModal({ onFechar, onAberto }: AbrirDelivery
                 <strong>{taxaSelecionada != null ? formatCentavos(taxaSelecionada) : "R$ 0,00"}</strong>
               </p>
 
-              <Button variant="secondary" className="h-12 w-full text-base" onClick={confirmar} disabled={enviando}>
-                {enviando ? "Abrindo…" : "Abrir comanda"}
+              <Button variant="secondary" className="h-12 w-full text-base" onClick={confirmar} disabled={enviando || buscando || enderecoSelecionadoId == null || (!cliente && !novoCliente)}>
+                {enviando ? "Abrindo…" : "Continuar para os itens"}
               </Button>
             </>
           )}

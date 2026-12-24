@@ -388,22 +388,20 @@ export function baixarEstoquePorItem(db: Database.Database, itemId: number, usua
 
 /** Devolve ao estoque o que a venda baixou — chamado no cancelamento do item. */
 export function estornarEstoquePorItem(db: Database.Database, itemId: number, usuarioId: number): void {
-  const consumos = calcularConsumosDoItem(db, itemId);
-  for (const [insumoId, quantidade] of consumos) {
-    if (quantidade <= 0) continue;
-    const custoOriginal = db.prepare<[number, number], { custo: number }>(
-      `SELECT COALESCE(SUM(custo_total_centavos), 0) AS custo
-       FROM movimento_estoque
-       WHERE comanda_item_id = ? AND insumo_id = ? AND tipo = 'venda'`,
-    ).get(itemId, insumoId)?.custo ?? 0;
+  const consumos = db.prepare<[number], { insumo_id: number; quantidade: number; custo: number }>(
+    `SELECT insumo_id, -SUM(quantidade) AS quantidade, SUM(custo_total_centavos) AS custo
+     FROM movimento_estoque WHERE comanda_item_id = ? AND tipo = 'venda'
+     GROUP BY insumo_id`,
+  ).all(itemId);
+  for (const consumo of consumos) {
     registrarMovimentoEstoque(db, {
-      insumoId,
+      insumoId: consumo.insumo_id,
       tipo: "estorno",
-      quantidade,
+      quantidade: consumo.quantidade,
       comandaItemId: itemId,
       usuarioId,
       observacao: null,
-      custoTotalCentavos: -custoOriginal,
+      custoTotalCentavos: -consumo.custo,
     });
   }
 }

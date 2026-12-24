@@ -19,6 +19,9 @@ interface JobParaEnviarRow extends FilaRow {
   impressora_host: string | null;
   impressora_porta: number | null;
   impressora_caminho_serial: string | null;
+  nome_windows: string | null;
+  baud_rate: number;
+  papel_mm: 58 | 80;
 }
 
 function mapJob(row: FilaRow): FilaImpressaoJob {
@@ -45,8 +48,9 @@ const SELECT_JOB = `
 const SELECT_JOB_PARA_ENVIAR = `
   SELECT f.id, f.impressora_id, i.nome AS impressora_nome, f.comanda_id, f.tipo,
          f.status, f.tentativas, f.ultimo_erro, f.created_at, f.conteudo,
-         i.tipo_conexao AS impressora_tipo_conexao, i.host AS impressora_host,
-         i.porta AS impressora_porta, i.caminho_serial AS impressora_caminho_serial
+         i.metodo_envio AS impressora_tipo_conexao, i.host AS impressora_host,
+         i.porta AS impressora_porta, i.caminho_serial AS impressora_caminho_serial,
+         i.nome_windows, i.baud_rate, i.papel_mm
   FROM fila_impressao f
   JOIN impressoras i ON i.id = f.impressora_id
 `;
@@ -57,6 +61,9 @@ export interface JobParaEnviar extends FilaImpressaoJob {
   impressoraHost: string | null;
   impressoraPorta: number | null;
   impressoraCaminhoSerial: string | null;
+  impressoraNomeWindows: string | null;
+  impressoraBaudRate: number;
+  impressoraPapelMm: 58 | 80;
 }
 
 function mapJobParaEnviar(row: JobParaEnviarRow): JobParaEnviar {
@@ -67,6 +74,9 @@ function mapJobParaEnviar(row: JobParaEnviarRow): JobParaEnviar {
     impressoraHost: row.impressora_host,
     impressoraPorta: row.impressora_porta,
     impressoraCaminhoSerial: row.impressora_caminho_serial,
+    impressoraNomeWindows: row.nome_windows,
+    impressoraBaudRate: row.baud_rate,
+    impressoraPapelMm: row.papel_mm,
   };
 }
 
@@ -84,11 +94,14 @@ export function enfileirarImpressao(db: Database.Database, input: EnfileirarInpu
       "INSERT INTO fila_impressao (impressora_id, comanda_id, tipo, conteudo) VALUES (?, ?, ?, ?)",
     )
     .run(input.impressoraId, input.comandaId, input.tipo, input.conteudo);
+  if (input.tipo === "cozinha" && input.comandaId != null) {
+    db.prepare("UPDATE comandas SET etapa_entrega='cozinha' WHERE id=? AND tipo='delivery' AND etapa_entrega='recebido'").run(input.comandaId);
+  }
   return Number(info.lastInsertRowid);
 }
 
 export function buscarJobParaEnviar(db: Database.Database, jobId: number): JobParaEnviar | null {
-  const row = db.prepare<[number], JobParaEnviarRow>(`${SELECT_JOB_PARA_ENVIAR} WHERE f.id = ?`).get(jobId);
+  const row = db.prepare<[number], JobParaEnviarRow>(`${SELECT_JOB_PARA_ENVIAR} WHERE f.id = ? AND NOT EXISTS (SELECT 1 FROM comandas c WHERE c.id=f.comanda_id AND c.deleted_at IS NOT NULL)`).get(jobId);
   return row ? mapJobParaEnviar(row) : null;
 }
 
@@ -124,7 +137,7 @@ export function listarJobsParaRetry(db: Database.Database, maxTentativas = 3): J
     .prepare<
       [number],
       JobParaEnviarRow
-    >(`${SELECT_JOB_PARA_ENVIAR} WHERE f.status = 'falhou' AND f.tentativas < ? ORDER BY f.created_at ASC`)
+    >(`${SELECT_JOB_PARA_ENVIAR} WHERE f.status = 'falhou' AND f.tentativas < ? AND i.metodo_envio <> 'windows' AND NOT EXISTS (SELECT 1 FROM comandas c WHERE c.id=f.comanda_id AND c.deleted_at IS NOT NULL) ORDER BY f.created_at ASC`)
     .all(maxTentativas);
   return rows.map(mapJobParaEnviar);
 }
@@ -160,6 +173,7 @@ export function listarImpressoesCozinhaFalhas(
     >(
       `SELECT f.id AS job_id, f.comanda_id, f.status, f.tentativas, f.ultimo_erro
        FROM fila_impressao f
+       JOIN comandas c ON c.id=f.comanda_id AND c.deleted_at IS NULL
        JOIN (
          SELECT comanda_id, MAX(id) AS ultimo_id
          FROM fila_impressao

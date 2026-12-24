@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron as electron, chromium, expect, test, type Browser } from "@playwright/test";
+import { configurarPin } from "./configurarPin";
 
 const MAIN_ENTRY = join(__dirname, "..", "out", "main", "index.js");
 
@@ -39,6 +40,7 @@ test("QR de mesa: cliente vê o cardápio e chama o garçom, staff recebe em tem
       await staffWindow.getByRole("button", { name: digito, exact: true }).click();
     }
     await staffWindow.getByRole("button", { name: "Entrar" }).click();
+    await configurarPin(staffWindow);
     await expect(staffWindow.getByText("Mapa de mesas")).toBeVisible({ timeout: 15_000 });
 
     // O app conecta no WebSocket de forma assíncrona após o login (busca a
@@ -52,13 +54,15 @@ test("QR de mesa: cliente vê o cardápio e chama o garçom, staff recebe em tem
     );
     const mesas = await staffWindow.evaluate(() => window.castelinho.mesas.listar());
     const mesa = mesas[0];
+    const ficha = await staffWindow.evaluate((id) => window.castelinho.impressao.urlFichaMesa(id), mesa.id);
+    if (!ficha.ok) throw new Error(ficha.mensagem);
+    const url = new URL(ficha.dado);
+    url.host = `localhost:${porta}`;
 
     // Simula o celular do cliente escaneando o QR — abre a URL num navegador comum, fora do Electron.
     browserCliente = await chromium.launch();
     const clientePage = await browserCliente.newPage();
-    await clientePage.goto(
-      `http://localhost:${porta}/display/?tela=mesa&mesaId=${mesa.id}&numero=${mesa.numero}`,
-    );
+    await clientePage.goto(url.toString());
 
     await expect(clientePage.getByText(`Mesa ${mesa.numero}`)).toBeVisible({ timeout: 10_000 });
     const botaoChamar = clientePage.getByRole("button", { name: /Chamar garçom/ });

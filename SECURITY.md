@@ -12,8 +12,10 @@ correção, se houver. O mantenedor fará a triagem antes de qualquer divulgaç�
 
 ## Modelo de segurança atual
 
-O Castelinho é projetado para operar em uma rede local confiável. O terminal do
-garçom usa sessão autenticada, mas KDS, cardápio/QR e algumas rotas operacionais
-continuam acessíveis na LAN. Não exponha a porta `8420` diretamente à internet;
-use uma rede operacional isolada e troque todos os PINs de demonstração antes de
-usar dados reais.
+O Castelinho é projetado para uma rede local confiável. Garçom e cozinha exigem
+um PIN pessoal definido no computador do PDV. Os QR codes de mesa assinados
+precisam ser reimpressos após atualizar uma instalação antiga. O cardápio e o
+painel de senhas permanecem públicos para os dispositivos da rede local.
+
+O servidor usa HTTP na rede local. Isole a rede operacional e mantenha a
+porta `8420` fora da internet.

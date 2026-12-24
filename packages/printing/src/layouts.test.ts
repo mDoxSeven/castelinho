@@ -8,6 +8,7 @@ import type {
   MovimentoCaixa,
   Pagamento,
   ResumoVendasCaixa,
+  RelatorioDiario,
 } from "@castelinho/shared";
 import {
   montarFichaMesa,
@@ -16,7 +17,17 @@ import {
   montarViaCliente,
   montarViaCozinha,
   montarViaEntregador,
+  montarFechamentoDoDia,
 } from "./layouts";
+
+it('imprime as quantidades de pizzas por tamanho no relatório diário',()=>{
+  const vendas={totalVendidoCentavos:70000,numeroComandas:1,ticketMedioCentavos:70000,totalPorForma:[],totalPorCanal:[]};
+  const diario:RelatorioDiario={dataIso:'2026-11-25',geradoEm:'2026-11-25T12:00:00Z',vendas,suprimentosCentavos:0,sangriasCentavos:0,pedidosAbertos:0,
+    financeiro:{dataInicio:'2026-11-25',dataFim:'2026-11-25',vendasCentavos:70000,custoMercadoriasVendidasCentavos:0,pagamentosFuncionariosCentavos:0,descontosFuncionariosCentavos:0,custoFuncionariosLiquidoCentavos:0,taxaOnlineCentavos:0,custosTotaisCentavos:0,lucroBrutoCentavos:70000,lucroLiquidoCentavos:70000,margemBrutaPercentual:100,margemLiquidaPercentual:100,comandas:1,lucroMedioPorComandaCentavos:70000},
+    itensVendidos:{quantidadePizzas:13,quantidadeProdutos:0,pizzasPorTamanho:[{tamanhoId:1,tamanhoNome:'Pequena',quantidade:8,totalCentavos:40000},{tamanhoId:2,tamanhoNome:'Media',quantidade:5,totalCentavos:30000}],produtosPorTamanho:[],saboresPorTamanho:[]}};
+  const texto=montarFechamentoDoDia(diario.dataIso,vendas,32,diario).toString('latin1');
+  expect(texto).toContain('PIZZAS POR TAMANHO');expect(texto).toContain('Pequena x8');expect(texto).toContain('Media x5');expect(texto).toContain('Total de pizzas: 13');
+});
 
 function itemPizza(overrides: Partial<ComandaItem> = {}): ComandaItem {
   return {
@@ -64,34 +75,69 @@ function comandaMesa(itens: ComandaItem[], taxaEntregaCentavos: number | null = 
   };
 }
 
+it("imprime dois brindes por duas pizzas em todas as vias, sem contar bebida cancelada", () => {
+  const brinde = itemPizza({ id: 3, tipo: "produto", produtoNome: "Guarana 1 litro", bebidaPromocional: "guarana", precoUnitarioCentavos: 0, sabores: [], observacoes: [], bordaNome: null });
+  const comanda = { ...comandaMesa([itemPizza(), itemPizza({ id: 2 }), brinde, { ...brinde, id: 4 }, { ...brinde, id: 5, canceladoEm: "2026-08-11T12:05:00Z" }]), tipo: "delivery" as const };
+  const vias = [montarViaCozinha(comanda), montarViaCliente(comanda), montarViaEntregador(comanda, { enderecoOuObservacao: "Rua A", valorAReceberCentavos: 12000 }), montarReciboFechamento(comanda, fechamento({ totalOriginalCentavos: 12000, totalDevidoCentavos: 12000 }))];
+  for (const via of vias) {
+    const texto = via.toString("latin1");
+    expect(texto.match(/1x Guarana 1 litro/g)).toHaveLength(2);
+    expect(texto.match(/BRINDE - GRATIS/g)).toHaveLength(2);
+    expect(texto).toContain("TOTAL DE REFRIS GRATIS: 2");
+    expect(texto).toContain("R$ 0,00");
+    expect(texto).toContain("R$ 120,00");
+  }
+});
+
 describe("montarViaCozinha", () => {
-  it("mostra a mesa, os sabores e destaca a observação, sem preço", () => {
+  it.each(["mesa", "balcao", "retirada"] as const)("não imprime endereço na cozinha para %s, mesmo com dados fornecidos", (tipo) => {
+    const comanda = { ...comandaMesa([itemPizza()]), tipo };
+    const texto = montarViaCozinha(comanda, 32, { enderecoOuObservacao: "Rua exclusiva da entrega", complemento: "Casa 2", referencia: "Portao verde" }).toString("latin1");
+    expect(texto).not.toContain("Rua exclusiva da entrega");
+    expect(texto).not.toContain("ENDEREÇO");
+    expect(texto).not.toContain("Casa 2");
+    expect(texto).not.toContain("Portao verde");
+    expect(texto).toContain("1/2 Calabresa\n1/2 Portuguesa");
+  });
+
+  it("mostra mesa, sabores em linhas separadas, observações e valores", () => {
     const texto = montarViaCozinha(comandaMesa([itemPizza()])).toString("latin1");
     expect(texto).toContain("MESA 4");
-    expect(texto).toContain("CALABRESA/PORTUGUESA");
-    expect(texto).toContain("SEM CEBOLA");
-    expect(texto).not.toContain("R$");
+    expect(texto).toContain("1/2 Calabresa\n1/2 Portuguesa");
+    expect(texto).toContain("sem cebola");
+    expect(texto).toContain("R$ 60,00");
   });
 
   it("não imprime item cancelado", () => {
     const cancelado = itemPizza({ id: 2, canceladoEm: "2026-08-11T12:05:00.000Z" });
     const texto = montarViaCozinha(comandaMesa([itemPizza(), cancelado])).toString("latin1");
-    const ocorrencias = texto.match(/CALABRESA/g) ?? [];
+    const ocorrencias = texto.match(/Calabresa/g) ?? [];
     expect(ocorrencias).toHaveLength(1);
   });
 });
 
 describe("montarViaCliente", () => {
+  it("imprime a logo centralizada nas vias do cliente e da cozinha", () => {
+    const comanda = comandaMesa([itemPizza()]);
+    const viaCliente = montarViaCliente(comanda);
+    const raster = Buffer.from([0x1d, 0x76, 0x30, 0]);
+    expect(viaCliente.indexOf(raster)).toBe(5);
+    expect(viaCliente.subarray(2, 5)).toEqual(Buffer.from([0x1b, 0x61, 1]));
+    expect(viaCliente.readUInt16LE(9)).toBe(36);
+    const fimDaImagem = 13 + 36 * viaCliente.readUInt16LE(11);
+    expect(viaCliente.subarray(fimDaImagem).toString("latin1")).toContain("PIZZARIA CASTELINHO");
+    expect(montarViaCozinha(comanda).includes(raster)).toBe(true);
+  });
   it("mostra itens com preço e o total", () => {
     const texto = montarViaCliente(comandaMesa([itemPizza()]), 48).toString("latin1");
-    expect(texto).toContain("Calabresa/Portuguesa");
+    expect(texto).toContain("1/2 Calabresa\n1/2 Portuguesa");
     expect(texto).toContain("R$ 60,00");
     expect(texto).toContain("TOTAL");
   });
 
-  it("trunca a descrição do item pra caber na largura da bobina, sem quebrar o preço", () => {
+  it("preserva os sabores completos na bobina estreita e coloca o preço em linha própria", () => {
     const texto = montarViaCliente(comandaMesa([itemPizza()]), 32).toString("latin1");
-    expect(texto).toContain("Calabres"); // truncado, mas legível
+    expect(texto).toContain("1/2 Calabresa\n1/2 Portuguesa\n");
     expect(texto).toContain("R$ 60,00");
   });
 
@@ -182,6 +228,11 @@ function fechamento(overrides: Partial<FechamentoComandaResultado> = {}): Fecham
 }
 
 describe("montarReciboFechamento", () => {
+  it.each([null, "000201-Pix-de-teste"])("mantém a logo no topo com ou sem QR (%s)", (pixBRCode) => {
+    const recibo = montarReciboFechamento(comandaMesa([itemPizza()]), fechamento({ pixBRCode, pagamentos: [pagamento({ forma: "pix" })] }));
+    expect(recibo.subarray(5, 9)).toEqual(Buffer.from([0x1d, 0x76, 0x30, 0]));
+    expect(recibo.toString("latin1").includes("Pague com Pix:")).toBe(pixBRCode != null);
+  });
   it("mostra subtotal, total e a forma de pagamento", () => {
     const texto = montarReciboFechamento(comandaMesa([itemPizza()]), fechamento()).toString("latin1");
     expect(texto).toContain("Subtotal");
@@ -261,7 +312,7 @@ describe("montarReciboFechamento", () => {
     const brCode = "00020126360014BR.GOV.BCB.PIX";
     const texto = montarReciboFechamento(
       comandaMesa([itemPizza()]),
-      fechamento({ pixBRCode: brCode }),
+      fechamento({ pixBRCode: brCode, pagamentos: [pagamento({ forma: "pix" })] }),
     ).toString("latin1");
     expect(texto).toContain("Pague com Pix");
     expect(texto).toContain(brCode);
@@ -361,7 +412,7 @@ describe("montarRelatorioCaixa", () => {
     expect(texto).toContain("R$ 10,00");
   });
 
-  it("mostra a conferência cega: esperado, contado e a diferença (faltando/sobrando)", () => {
+  it("mostra o total recebido junto aos valores de conferencia", () => {
     const texto = montarRelatorioCaixa(
       caixaSessao({ valorFechamentoEsperadoCentavos: 15000, valorFechamentoInformadoCentavos: 14800, diferencaCentavos: -200 }),
       resumoVendas(),
@@ -371,15 +422,16 @@ describe("montarRelatorioCaixa", () => {
     expect(texto).toContain("R$ 150,00");
     expect(texto).toContain("Contado na gaveta");
     expect(texto).toContain("R$ 148,00");
-    expect(texto).toContain("Faltando");
-    expect(texto).toContain("R$ 2,00");
+    expect(texto).toContain("TOTAL CONFIRMADO");
+    expect(texto).toContain("R$ 80,00");
+    expect(texto).not.toContain("Faltando");
   });
 
-  it("mostra 'Bateu certinho' quando a diferença é zero", () => {
+  it("mostra o total recebido quando o caixa confere", () => {
     const texto = montarRelatorioCaixa(caixaSessao({ diferencaCentavos: 0 }), resumoVendas(), []).toString(
       "latin1",
     );
-    expect(texto).toContain("Bateu certinho");
+    expect(texto).toContain("TOTAL CONFIRMADO");
   });
 });
 
@@ -399,4 +451,15 @@ describe("montarFichaMesa", () => {
     const buffer = montarFichaMesa(mesa, "http://192.168.0.10:8420/display/?tela=mesa&mesaId=7&numero=7", 48);
     expect(buffer.length).toBeGreaterThan(0);
   });
+});
+
+
+it("centraliza o tamanho ampliado e imprime pagamento Pix na cozinha", () => {
+  const dados = montarViaCozinha(comandaMesa([itemPizza()]), 32, {formaPagamento: "pix", pixBRCode: "PIX-TESTE"});
+  const texto = dados.toString("latin1");
+  expect(texto).toContain("Pagamento: Pix");
+  expect(texto).toContain("PIX-TESTE");
+  expect(texto).toContain("\x1ba\x01\x1d!\x11");
+  expect(texto).toContain("1/2 Calabresa");
+  expect(texto).toContain("1/2 Portuguesa");
 });

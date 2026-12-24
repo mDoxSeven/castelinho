@@ -482,9 +482,18 @@ describe("fecharComanda", () => {
     ).toThrow(/não bate com o total/i);
   });
 
-  it("aplica taxa de serviço de 10% só quando aceita", () => {
+  it("ignora taxa em pedido de balcão mesmo se solicitada", () => {
     abrirCaixa(db, 10000, usuarioId);
     const comanda = abrirComandaComCocaCola("balcao");
+    const resultado = fecharComanda(db, {
+      comandaId: comanda.id, pagamentos: [{ forma: "pix", valorCentavos: 600 }], taxaServicoAceita: true,
+    }, usuarioId);
+    expect(resultado.taxaServicoCentavos).toBe(0);
+  });
+
+  it("aplica taxa de serviço de 10% só quando aceita", () => {
+    abrirCaixa(db, 10000, usuarioId);
+    const comanda = abrirComandaComCocaCola("mesa", 1);
 
     const resultado = fecharComanda(
       db,
@@ -498,7 +507,7 @@ describe("fecharComanda", () => {
 
   it("aplica desconto antes da taxa de serviço e registra o motivo na auditoria", () => {
     abrirCaixa(db, 10000, usuarioId);
-    const comanda = abrirComandaComCocaCola("balcao");
+    const comanda = abrirComandaComCocaCola("mesa", 1);
 
     // total 600 - 10% desconto = 540; + 10% taxa sobre 540 = 54 => devido 594
     const resultado = fecharComanda(

@@ -67,12 +67,18 @@ import type {
   VerificarPedidoDuplicadoInput,
 } from "./types";
 
+import type { AcessoOperadorInput, NovoOperadorInput } from "./schemas";
+
 /** Nomes de canal IPC compartilhados entre main, preload e renderer. */
 export const IPC = {
   authLogin: "auth:login",
   authLogout: "auth:logout",
   authSessaoAtual: "auth:sessao-atual",
+  usuariosListar: "usuarios:listar",
+  usuariosCriar: "usuarios:criar",
+  usuariosAtualizarAcesso: "usuarios:atualizar-acesso",
   mesasListar: "mesas:listar",
+  mesasLiberar: "mesas:liberar",
   cardapioBuscar: "cardapio:buscar",
   cardapioAtualizarPrecoSabor: "cardapio:atualizar-preco-sabor",
   cardapioAtualizarPrecoProduto: "cardapio:atualizar-preco-produto",
@@ -88,6 +94,8 @@ export const IPC = {
   cardapioCriarBorda: "cardapio:criar-borda",
   cardapioCriarAdicional: "cardapio:criar-adicional",
   cardapioCriarTamanho: "cardapio:criar-tamanho",
+  cardapioAtualizarTamanho: "cardapio:atualizar-tamanho",
+  cardapioEditarItem: "cardapio:editar-item",
   cardapioDefinirDisponibilidadeHoje: "cardapio:definir-disponibilidade-hoje",
   configuracoesPrecificacao: "configuracoes:precificacao",
   configuracoesSalvarPrecificacao: "configuracoes:salvar-precificacao",
@@ -100,6 +108,11 @@ export const IPC = {
   comandasAdicionarItemPizza: "comandas:adicionar-item-pizza",
   comandasAdicionarItemProduto: "comandas:adicionar-item-produto",
   comandasCancelarItem: "comandas:cancelar-item",
+  comandasCancelar: "comandas:cancelar",
+  comandasVincularCliente: "comandas:vincular-cliente",
+  comandasConfigurar: "comandas:configurar",
+  comandasDeliveryAndamento: "comandas:delivery-andamento",
+  comandasBebidaPromocional: "comandas:bebida-promocional",
   comandasAtualizarStatusItem: "comandas:atualizar-status-item",
   comandasFechar: "comandas:fechar",
   comandasVerificarDuplicado: "comandas:verificar-duplicado",
@@ -112,16 +125,21 @@ export const IPC = {
   caixaFechar: "caixa:fechar",
   caixaRegistrarMovimento: "caixa:registrar-movimento",
   caixaListarMovimentos: "caixa:listar-movimentos",
+  caixaConferencia: "caixa:conferencia",
   caixaValorEsperado: "caixa:valor-esperado",
   impressorasListar: "impressoras:listar",
   impressorasSalvar: "impressoras:salvar",
   impressorasEscanearRede: "impressoras:escanear-rede",
   impressorasListarPortasSeriais: "impressoras:listar-portas-seriais",
+  impressorasListarWindows: "impressoras:listar-windows",
+  impressorasTestar: "impressoras:testar",
   diagnosticoBuscarRede: "diagnostico:buscar-rede",
   impressaoImprimirCozinha: "impressao:imprimir-cozinha",
+  impressaoSalvarDadosNota: "impressao:salvar-dados-nota",
   impressaoImprimirConta: "impressao:imprimir-conta",
   impressaoImprimirEntregador: "impressao:imprimir-entregador",
   impressaoImprimirFichaMesa: "impressao:imprimir-ficha-mesa",
+  impressaoUrlFichaMesa: "impressao:url-ficha-mesa",
   impressaoListarFila: "impressao:listar-fila",
   impressaoReimprimir: "impressao:reimprimir",
   backupCriarAgora: "backup:criar-agora",
@@ -150,6 +168,13 @@ export const IPC = {
   entregasListarFila: "entregas:listar-fila",
   combosSugerir: "combos:sugerir",
   previsaoDemandaBuscar: "previsao-demanda:buscar",
+  relatoriosDiario: "relatorios:diario",
+  relatoriosDiarioPdf: "relatorios:diario-pdf",
+  relatoriosDiarioEmail: "relatorios:diario-email",
+  relatoriosEmailDestino: "relatorios:email-destino",
+  emailRelatoriosBuscar: "email-relatorios:buscar",
+  emailRelatoriosSalvar: "email-relatorios:salvar",
+  emailRelatoriosTestar: "email-relatorios:testar",
   relatoriosHistoricoPrecos: "relatorios:historico-precos",
   relatoriosFechamentoDoDia: "relatorios:fechamento-do-dia",
   relatoriosRankingSabores: "relatorios:ranking-sabores",
@@ -182,6 +207,7 @@ export interface LoginResultado {
   ok: boolean;
   usuario?: Usuario;
   mensagem?: string;
+  precisaTrocarPin?: boolean;
 }
 
 /**
@@ -207,12 +233,18 @@ export interface ImprimirResultado {
 
 export interface CastelinhoApi {
   auth: {
-    login: (pin: string) => Promise<LoginResultado>;
+    login: (pin: string, novoPin?: string) => Promise<LoginResultado>;
     logout: () => Promise<void>;
     sessaoAtual: () => Promise<Usuario | null>;
   };
+  usuarios: {
+    listar: () => Promise<Resultado<Usuario[]>>;
+    criar: (input: NovoOperadorInput) => Promise<Resultado<void>>;
+    atualizarAcesso: (input: AcessoOperadorInput) => Promise<Resultado<void>>;
+  };
   mesas: {
     listar: () => Promise<Mesa[]>;
+    liberar: (mesaId: number, comandaId: number | null) => Promise<Resultado<{mesa: Mesa; comandaBalcaoId: number | null}>>;
   };
   cardapio: {
     buscar: () => Promise<Cardapio>;
@@ -236,6 +268,8 @@ export interface CastelinhoApi {
     criarBorda: (input: NovaBordaInput) => Promise<Resultado<number>>;
     criarAdicional: (input: NovoAdicionalInput) => Promise<Resultado<number>>;
     criarTamanho: (input: NovoTamanhoInput) => Promise<Resultado<number>>;
+    atualizarTamanho: (input: import("./types").AtualizarTamanhoInput) => Promise<Resultado<void>>;
+    editarItem: (tipo: "sabor"|"produto"|"borda"|"adicional"|"categoria", id: number, nome: string, descricao?: string) => Promise<Resultado<void>>;
     /** Marcar indisponível hoje (seção 5.7) — some do cardápio/TV na hora, sem ser exclusão. */
     definirDisponibilidadeHoje: (
       tipo: "sabor" | "produto",
@@ -249,7 +283,7 @@ export interface CastelinhoApi {
     buscarPix: () => Promise<ConfiguracaoPix>;
     salvarPix: (input: ConfiguracaoPix) => Promise<Resultado<void>>;
     /** Porta do servidor local (Fastify/WebSocket) — o renderer usa pra conectar no realtime, seção "QR de mesa". */
-    buscarServidor: () => Promise<{ porta: number }>;
+    buscarServidor: () => Promise<{ porta: number; tokenRealtime: string }>;
     /** "Iniciar com o Windows" (seção 10). */
     autostartStatus: () => Promise<boolean>;
     autostartDefinir: (ativo: boolean) => Promise<Resultado<void>>;
@@ -262,6 +296,11 @@ export interface CastelinhoApi {
     adicionarItemPizza: (input: NovoItemPizzaInput) => Promise<Resultado<ComandaItem>>;
     adicionarItemProduto: (input: NovoItemProdutoInput) => Promise<Resultado<ComandaItem>>;
     cancelarItem: (itemId: number, motivo: string) => Promise<Resultado<void>>;
+    cancelar: (comandaId: number, motivo: string) => Promise<Resultado<void>>;
+    vincularCliente: (id: number, clienteId: number, enderecoId: number) => Promise<Resultado<ComandaComItens>>;
+    configurar: (id: number, pagamento: import("./types").FormaPagamento | null, etapa: import("./types").EtapaEntrega) => Promise<Resultado<ComandaComItens>>;
+    deliveryEmAndamento: () => Promise<Comanda[]>;
+    definirBebidaPromocional: (comandaId: number, escolha: "guarana" | "coca" | "sem") => Promise<Resultado<ComandaComItens>>;
     atualizarStatusItem: (itemId: number, status: ItemStatus) => Promise<Resultado<ComandaItem>>;
     fechar: (input: FecharComandaInput) => Promise<Resultado<FechamentoComandaResultado>>;
     /** Alerta de pedido duplicado (seção 6, item 5) — chamar antes de adicionar, nunca bloqueia sozinho. */
@@ -276,6 +315,7 @@ export interface CastelinhoApi {
     fechar: (valorInformadoCentavos: number) => Promise<Resultado<CaixaSessao>>;
     registrarMovimento: (input: RegistrarMovimentoCaixaInput) => Promise<Resultado<MovimentoCaixa>>;
     listarMovimentos: () => Promise<MovimentoCaixa[]>;
+    conferencia: () => Promise<Resultado<{valorEsperadoCentavos: number; totalConfirmadoCentavos: number; totalPorForma: {forma: import("./types").FormaPagamento; totalCentavos: number}[]; totalRecebidoDinheiroCentavos: number}>>;
     valorEsperado: () => Promise<Resultado<number>>;
   };
   impressoras: {
@@ -285,9 +325,12 @@ export interface CastelinhoApi {
     escanearRede: () => Promise<ImpressoraEncontrada[]>;
     /** Portas COM disponíveis — inclui impressoras Bluetooth já pareadas no Windows (seção 7.1/7.4). */
     listarPortasSeriais: () => Promise<PortaSerialEncontrada[]>;
+    listarWindows: () => Promise<import("./types").ImpressoraWindows[]>;
+    testar: (destino: import("./types").DestinoImpressora) => Promise<Resultado<ImprimirResultado>>;
   };
   impressao: {
-    imprimirCozinha: (comandaId: number) => Promise<Resultado<ImprimirResultado>>;
+    imprimirCozinha: (comandaId: number, dados?: DadosEntregaInput) => Promise<Resultado<ImprimirResultado>>;
+    salvarDadosNota: (comandaId: number, dados: DadosEntregaInput) => Promise<Resultado<ComandaComItens>>;
     imprimirConta: (comandaId: number) => Promise<Resultado<ImprimirResultado>>;
     imprimirEntregador: (
       comandaId: number,
@@ -295,6 +338,7 @@ export interface CastelinhoApi {
     ) => Promise<Resultado<ImprimirResultado>>;
     /** Ficha impressa com o QR de "peça pelo celular" pra colar na mesa (seção "QR de mesa"). */
     imprimirFichaMesa: (mesaId: number) => Promise<Resultado<ImprimirResultado>>;
+    urlFichaMesa: (mesaId: number) => Promise<Resultado<string>>;
     listarFila: () => Promise<FilaImpressaoJob[]>;
     reimprimir: (jobId: number) => Promise<Resultado<void>>;
   };
@@ -363,7 +407,16 @@ export interface CastelinhoApi {
     buscar: () => Promise<PrevisaoSaborDemanda[]>;
   };
   /** Relatórios (seção 5.8). */
+  emailRelatorios: {
+    buscar: () => Promise<import("./types").ConfiguracaoEmailRelatorios>;
+    salvar: (input: import("./types").SalvarEmailRelatoriosInput) => Promise<Resultado<void>>;
+    testar: () => Promise<Resultado<void>>;
+  };
   relatorios: {
+    diario: (dataIso: string) => Promise<Resultado<import("./types").RelatorioDiario>>;
+    salvarDiarioPdf: (dataIso: string) => Promise<Resultado<boolean>>;
+    enviarDiarioEmail: (dataIso: string) => Promise<Resultado<string>>;
+    emailDestino: () => Promise<string>;
     historicoPrecos: () => Promise<HistoricoPreco[]>;
     /** `dataIso` opcional (YYYY-MM-DD); sem ele, usa o dia de hoje no fuso local. */
     fechamentoDoDia: (dataIso?: string) => Promise<FechamentoDoDia>;

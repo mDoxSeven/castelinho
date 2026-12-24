@@ -1,3 +1,4 @@
+import { vincularClienteDelivery } from "./repositories/comandas";
 import { beforeEach, describe, expect, it } from "vitest";
 import { openDatabase } from "./database";
 import { abrirComanda, adicionarItemPizza, atualizarStatusItem, buscarComandaComItens } from "./repositories/comandas";
@@ -370,4 +371,28 @@ describe("listarFilaDeEntregas (seção 6, item 9)", () => {
       { comandaId, bairro: null, endereco: "Rua sem bairro", clienteNome: "Zé da Pizza", posicao: 1, motivo: "Sozinha nessa leva" },
     ]);
   });
+});
+
+it("abre delivery sem cliente e vincula depois preservando itens e recalculando somente a entrega", () => {
+  const db = openDatabase(":memory:");
+  try {
+    const usuarioId = idDoAdministrador(db);
+    const pedido = abrirComanda(db, {tipo: "delivery", usuarioAberturaId: usuarioId});
+    expect(pedido.clienteId).toBeNull();
+    const item = adicionarItemPizza(db, {comandaId:pedido.id, tamanhoId:idDoTamanho(db,"media"), saborIds:[idDoSabor(db,"Mussarela")], criadoPorUsuarioId:usuarioId});
+    const antes = buscarComandaComItens(db,pedido.id);
+    const cliente = criarCliente(db, {nome:"Cliente posterior",telefone:"11987654321"});
+    const bairro = salvarBairroTaxa(db,{nome:"Bairro posterior",taxaCentavos:1200},usuarioId);
+    const endereco = criarEndereco(db,{clienteId:cliente.id,endereco:"Rua Teste, 123",bairroTaxaId:bairro.id});
+    const vinculado = vincularClienteDelivery(db,pedido.id,cliente.id,endereco.id,usuarioId);
+    expect(vinculado.id).toBe(pedido.id);
+    expect(vinculado.itens.some(i=>i.id===item.id)).toBe(true);
+    expect(vinculado.totalCentavos).toBe(antes.totalCentavos+1200);
+    expect(vinculado.clienteId).toBe(cliente.id);
+    const outro = criarCliente(db,{nome:"Outro",telefone:"11912345678"});
+    expect(()=>vincularClienteDelivery(db,pedido.id,outro.id,endereco.id,usuarioId)).toThrow();
+    expect(buscarComandaComItens(db,pedido.id).clienteId).toBe(cliente.id);
+    db.prepare("UPDATE comandas SET status='fechada' WHERE id=?").run(pedido.id);
+    expect(()=>vincularClienteDelivery(db,pedido.id,cliente.id,endereco.id,usuarioId)).toThrow();
+  } finally {db.close();}
 });

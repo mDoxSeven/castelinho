@@ -58,6 +58,8 @@ export interface Tamanho {
   nome: string;
   ordem: number;
   fatias: number | null;
+  ativo?: boolean;
+  maxSabores?: number;
 }
 
 export interface Produto {
@@ -95,6 +97,7 @@ export interface Borda {
   nome: string;
   precoCentavos: number;
   ativo: boolean;
+  precoDefinido?: boolean;
 }
 
 export interface Adicional {
@@ -115,12 +118,14 @@ export interface NovoSaborInput {
   categoriaId: number;
   nome: string;
   descricao?: string;
+  precos?: Array<{ tamanhoId: number; precoCentavos: number }>;
 }
 
 export interface NovoProdutoInput {
   categoriaId: number;
   nome: string;
   descricao?: string;
+  precoCentavos?: number;
 }
 
 export interface NovaBordaInput {
@@ -138,6 +143,16 @@ export interface NovoTamanhoInput {
   nome: string;
   ordem?: number;
   fatias?: number;
+  maxSabores?: number;
+  ativo?: boolean;
+}
+
+export interface AtualizarTamanhoInput {
+  id: number;
+  nome: string;
+  fatias?: number;
+  maxSabores: number;
+  ativo: boolean;
 }
 
 /** Estoque e ficha técnica (seção 5.7). */
@@ -269,6 +284,7 @@ export interface ResumoFinanceiro {
   pagamentosFuncionariosCentavos: number;
   descontosFuncionariosCentavos: number;
   custoFuncionariosLiquidoCentavos: number;
+  taxaOnlineCentavos: number;
   custosTotaisCentavos: number;
   lucroBrutoCentavos: number;
   lucroLiquidoCentavos: number;
@@ -374,7 +390,13 @@ export type ComandaStatus = (typeof COMANDA_STATUS)[number];
 export const ITEM_STATUS = ["pendente", "em_preparo", "pronto", "entregue"] as const;
 export type ItemStatus = (typeof ITEM_STATUS)[number];
 
+export type EtapaEntrega = "recebido" | "cozinha" | "em_preparo" | "pronto" | "saiu_entrega" | "entregue";
+
 export interface Comanda {
+  dadosEntregaNota?: DadosEntregaInput | null;
+  pagamentoPrevisto?: FormaPagamento | null;
+  etapaEntrega?: EtapaEntrega;
+  bebidaPromocional?: "guarana" | "coca" | "sem" | null;
   id: number;
   tipo: ComandaTipo;
   mesaId: number | null;
@@ -401,6 +423,7 @@ export interface ComandaItemAdicional {
 }
 
 export interface ComandaItem {
+  bebidaPromocional?: "guarana" | "coca" | null;
   id: number;
   comandaId: number;
   tipo: "pizza" | "produto";
@@ -664,7 +687,7 @@ export type DestinoImpressora = (typeof DESTINOS_IMPRESSORA)[number];
  * Castelinho só precisa falar com essa porta, sem stack de Bluetooth
  * próprio.
  */
-export const TIPOS_CONEXAO_IMPRESSORA = ["rede", "serial"] as const;
+export const TIPOS_CONEXAO_IMPRESSORA = ["rede", "serial", "windows"] as const;
 export type TipoConexaoImpressora = (typeof TIPOS_CONEXAO_IMPRESSORA)[number];
 
 export interface Impressora {
@@ -675,6 +698,9 @@ export interface Impressora {
   host: string | null;
   porta: number | null;
   caminhoSerial: string | null;
+  nomeWindows?: string | null;
+  baudRate?: number;
+  papelMm?: 58 | 80;
   ativa: boolean;
 }
 
@@ -690,7 +716,10 @@ export interface PortaSerialEncontrada {
 
 export type SalvarImpressoraInput =
   | { destino: DestinoImpressora; nome: string; tipoConexao: "rede"; host: string; porta: number }
-  | { destino: DestinoImpressora; nome: string; tipoConexao: "serial"; caminhoSerial: string };
+  | { destino: DestinoImpressora; nome: string; tipoConexao: "serial"; caminhoSerial: string; baudRate?: number }
+  | { destino: DestinoImpressora; nome: string; tipoConexao: "windows"; nomeWindows: string; papelMm?: 58 | 80 };
+
+export interface ImpressoraWindows { nome: string; descricao: string; padrao: boolean; status: number }
 
 export interface DiagnosticoRede {
   ipsLocais: string[];
@@ -729,12 +758,15 @@ export interface FilaImpressaoJob {
 }
 
 export interface DadosEntregaInput {
+  bairro?: string;
+  taxaEntregaCentavos?: number;
   enderecoOuObservacao: string;
   complemento?: string;
   referencia?: string;
   telefoneCliente?: string;
   valorAReceberCentavos: number;
   trocoParaCentavos?: number;
+  formaPagamento?: FormaPagamento;
 }
 
 /** Item pronto pra tela da TV (seção 5.3) — atravessa a fronteira HTTP até o navegador da cozinha. */
@@ -773,8 +805,8 @@ export interface EntregaRoteirizada {
 }
 
 /** Formas de pagamento aceitas (seção 5.6). */
-export const FORMAS_PAGAMENTO = ["dinheiro", "debito", "credito", "pix", "vale_refeicao", "fiado"] as const;
-export type FormaPagamento = (typeof FORMAS_PAGAMENTO)[number];
+export const FORMAS_PAGAMENTO = ["dinheiro", "debito", "credito", "pix", "online", "fiado"] as const;
+export type FormaPagamento = (typeof FORMAS_PAGAMENTO)[number] | "vale_refeicao";
 
 export interface PagamentoInput {
   forma: FormaPagamento;
@@ -795,6 +827,7 @@ export interface FecharComandaInput {
   pagamentos: PagamentoInput[];
   taxaServicoAceita: boolean;
   desconto?: DescontoInput;
+  imprimirComprovante?: boolean;
 }
 
 export interface Pagamento {
@@ -807,6 +840,7 @@ export interface Pagamento {
 }
 
 export interface FechamentoComandaResultado {
+  acrescimoCreditoCentavos?: number;
   comanda: Comanda;
   totalOriginalCentavos: number;
   descontoCentavos: number;
@@ -814,6 +848,7 @@ export interface FechamentoComandaResultado {
   totalDevidoCentavos: number;
   pagamentos: Pagamento[];
   pixBRCode: string | null;
+  impressao?: { impresso: boolean; mensagem?: string };
 }
 
 export const STATUS_CAIXA = ["aberta", "fechada"] as const;
@@ -867,7 +902,38 @@ export interface TotalPorFormaPagamento {
 
 /** Resumo de vendas de uma sessão de caixa (seção 5.6/7.1) — base do relatório impresso no fechamento. */
 export interface ResumoVendasCaixa {
+  taxaOnlineCentavos?: number;
   totalVendidoCentavos: number;
   numeroComandas: number;
   totalPorForma: TotalPorFormaPagamento[];
 }
+
+/** Resumo por dia calendário, independente da sessão de caixa. */
+export interface RelatorioDiario {
+  dataIso: string;
+  geradoEm: string;
+  vendas: FechamentoDoDia;
+  financeiro: ResumoFinanceiro;
+  suprimentosCentavos: number;
+  sangriasCentavos: number;
+  pedidosAbertos: number;
+  itensVendidos: {
+    quantidadePizzas: number;
+    quantidadeProdutos: number;
+    pizzasPorTamanho: Array<{ tamanhoId: number | null; tamanhoNome: string; quantidade: number; totalCentavos: number }>;
+    produtosPorTamanho: Array<{ produtoNome: string; tamanhoNome: string; quantidade: number; totalCentavos: number }>;
+    saboresPorTamanho: Array<{ saborNome: string; tamanhoNome: string; quantidadeEquivalente: number }>;
+  };
+}
+
+export interface ConfiguracaoEmailRelatorios {
+  destinatario: string;
+  remetente: string;
+  servidor: string;
+  porta: number;
+  seguranca: "tls" | "starttls";
+  usuario: string;
+  senhaConfigurada: boolean;
+}
+
+export type SalvarEmailRelatoriosInput = Omit<ConfiguracaoEmailRelatorios, "senhaConfigurada"> & { senha?: string };

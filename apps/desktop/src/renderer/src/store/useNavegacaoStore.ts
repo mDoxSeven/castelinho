@@ -10,6 +10,7 @@ interface NavegacaoState {
   entregasAberto: boolean;
   relatoriosAberto: boolean;
   estoqueAberto: boolean;
+  equipeAberta: boolean;
   abrirComanda: (comandaId: number) => void;
   voltarParaMesas: () => void;
   abrirConfiguracoes: () => void;
@@ -28,6 +29,8 @@ interface NavegacaoState {
   fecharRelatorios: () => void;
   abrirEstoque: () => void;
   fecharEstoque: () => void;
+  abrirEquipe: () => void;
+  fecharEquipe: () => void;
 }
 
 const TELAS_FECHADAS = {
@@ -39,6 +42,7 @@ const TELAS_FECHADAS = {
   entregasAberto: false,
   relatoriosAberto: false,
   estoqueAberto: false,
+  equipeAberta: false,
 };
 
 export const useNavegacaoStore = create<NavegacaoState>((set) => ({
@@ -62,4 +66,6 @@ export const useNavegacaoStore = create<NavegacaoState>((set) => ({
   fecharRelatorios: () => set({ relatoriosAberto: false }),
   abrirEstoque: () => set({ ...TELAS_FECHADAS, estoqueAberto: true }),
   fecharEstoque: () => set({ estoqueAberto: false }),
+  abrirEquipe: () => set({ ...TELAS_FECHADAS, equipeAberta: true }),
+  fecharEquipe: () => set({ equipeAberta: false }),
 }));

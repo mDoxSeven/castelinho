@@ -16,6 +16,7 @@ import type {
   Sabor,
   SaborPreco,
   Tamanho,
+  AtualizarTamanhoInput,
 } from "@castelinho/shared";
 import { registrarAuditoria } from "./eventos";
 import { sincronizarBebidasDoCardapio } from "./estoque";
@@ -123,8 +124,8 @@ export function buscarCardapio(db: Database.Database): Cardapio {
   }));
 
   const bordas: Borda[] = db
-    .prepare<[], { id: number; nome: string; preco_centavos: number; ativo: number }>(
-      `SELECT id, nome, preco_centavos, ativo FROM bordas WHERE deleted_at IS NULL ORDER BY nome ASC`,
+    .prepare<[], { id: number; nome: string; preco_centavos: number; ativo: number; preco_definido: number }>(
+      `SELECT id, nome, preco_centavos, ativo, preco_definido FROM bordas WHERE deleted_at IS NULL ORDER BY nome ASC`,
     )
     .all()
     .map((row) => ({
@@ -132,6 +133,7 @@ export function buscarCardapio(db: Database.Database): Cardapio {
       nome: row.nome,
       precoCentavos: row.preco_centavos,
       ativo: row.ativo === 1,
+      precoDefinido: row.preco_definido === 1,
     }));
 
   const adicionais: Adicional[] = db
@@ -147,8 +149,8 @@ export function buscarCardapio(db: Database.Database): Cardapio {
     }));
 
   const tamanhos: Tamanho[] = db
-    .prepare<[], { id: number; codigo: string; nome: string; ordem: number; fatias: number | null }>(
-      `SELECT id, codigo, nome, ordem, fatias FROM tamanhos ORDER BY ordem ASC`,
+    .prepare<[], { id: number; codigo: string; nome: string; ordem: number; fatias: number | null; ativo: number; max_sabores: number }>(
+      `SELECT id, codigo, nome, ordem, fatias, ativo, max_sabores FROM tamanhos ORDER BY ordem ASC`,
     )
     .all()
     .map((row) => ({
@@ -157,6 +159,8 @@ export function buscarCardapio(db: Database.Database): Cardapio {
       nome: row.nome,
       ordem: row.ordem,
       fatias: row.fatias,
+      ativo: row.ativo === 1,
+      maxSabores: row.max_sabores,
     }));
 
   return { categorias, tamanhos, bordas, adicionais };
@@ -244,7 +248,7 @@ export function atualizarPrecoBorda(
   if (!anterior) throw new Error("Borda não encontrada.");
 
   db.prepare(
-    "UPDATE bordas SET preco_centavos = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?",
+    "UPDATE bordas SET preco_centavos = ?, preco_definido = 1, ativo = 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?",
   ).run(precoCentavos, bordaId);
 
   registrarAuditoria(db, {
@@ -365,6 +369,10 @@ function buscarCategoria(db: Database.Database, categoriaId: number): { tipo: Ca
 }
 
 export function criarSabor(db: Database.Database, input: NovoSaborInput, usuarioId: number): number {
+  return db.transaction(() => criarSaborComPrecos(db, input, usuarioId))();
+}
+
+function criarSaborComPrecos(db: Database.Database, input: NovoSaborInput, usuarioId: number): number {
   const nome = validarNome(input.nome);
   const categoria = buscarCategoria(db, input.categoriaId);
   if (!categoria) throw new Error("Categoria não encontrada.");
@@ -376,6 +384,9 @@ export function criarSabor(db: Database.Database, input: NovoSaborInput, usuario
     .prepare("INSERT INTO sabores (categoria_id, nome, descricao) VALUES (?, ?, ?)")
     .run(input.categoriaId, nome, input.descricao?.trim() || null);
   const saborId = Number(info.lastInsertRowid);
+  for (const preco of input.precos ?? []) {
+    atualizarPrecoSabor(db, { saborId, ...preco, usuarioId });
+  }
 
   registrarAuditoria(db, {
     usuarioId,
@@ -388,6 +399,11 @@ export function criarSabor(db: Database.Database, input: NovoSaborInput, usuario
 }
 
 export function criarProduto(db: Database.Database, input: NovoProdutoInput, usuarioId: number): number {
+  return db.transaction(() => criarProdutoComPreco(db, input, usuarioId))();
+}
+
+function criarProdutoComPreco(db: Database.Database, input: NovoProdutoInput, usuarioId: number): number {
+  if (input.precoCentavos != null) validarPreco(input.precoCentavos);
   const nome = validarNome(input.nome);
   const categoria = buscarCategoria(db, input.categoriaId);
   if (!categoria) throw new Error("Categoria não encontrada.");
@@ -399,6 +415,11 @@ export function criarProduto(db: Database.Database, input: NovoProdutoInput, usu
     .prepare("INSERT INTO produtos (categoria_id, nome, descricao) VALUES (?, ?, ?)")
     .run(input.categoriaId, nome, input.descricao?.trim() || null);
   const produtoId = Number(info.lastInsertRowid);
+  if (input.precoCentavos != null) {
+    db.prepare("INSERT OR IGNORE INTO tamanhos(codigo,nome,ordem) VALUES('unico','Único',99)").run();
+    const tamanho = db.prepare("SELECT id FROM tamanhos WHERE codigo='unico'").get() as { id: number };
+    atualizarPrecoProduto(db, { produtoId, tamanhoId: tamanho.id, precoCentavos: input.precoCentavos, usuarioId });
+  }
 
   registrarAuditoria(db, {
     usuarioId,
@@ -449,6 +470,7 @@ export function criarAdicional(db: Database.Database, input: NovoAdicionalInput,
 
 /** Tamanho não tem soft delete (é referenciado por sabor_preco/produto_preco/comanda_itens) — só cria, nunca exclui. */
 export function criarTamanho(db: Database.Database, input: NovoTamanhoInput, usuarioId: number): number {
+  validarDadosTamanho(input);
   const codigo = validarNome(input.codigo);
   const nome = validarNome(input.nome);
   const existente = db.prepare("SELECT id FROM tamanhos WHERE codigo = ?").get(codigo);
@@ -459,8 +481,8 @@ export function criarTamanho(db: Database.Database, input: NovoTamanhoInput, usu
     (db.prepare<[], { max: number | null }>("SELECT MAX(ordem) AS max FROM tamanhos").get()?.max ?? 0) + 1;
 
   const info = db
-    .prepare("INSERT INTO tamanhos (codigo, nome, ordem, fatias) VALUES (?, ?, ?, ?)")
-    .run(codigo, nome, ordem, input.fatias ?? null);
+    .prepare("INSERT INTO tamanhos (codigo, nome, ordem, fatias, max_sabores, ativo) VALUES (?, ?, ?, ?, ?, ?)")
+    .run(codigo, nome, ordem, input.fatias ?? null, input.maxSabores ?? 4, input.ativo === false ? 0 : 1);
   const tamanhoId = Number(info.lastInsertRowid);
 
   registrarAuditoria(db, {
@@ -471,6 +493,35 @@ export function criarTamanho(db: Database.Database, input: NovoTamanhoInput, usu
     detalhes: { codigo, nome },
   });
   return tamanhoId;
+}
+
+function validarDadosTamanho(input: { nome: string; fatias?: number; maxSabores?: number }): void {
+  validarNome(input.nome);
+  if (input.fatias != null && (!Number.isInteger(input.fatias) || input.fatias < 1 || input.fatias > 100)) throw new Error("Informe de 1 a 100 fatias.");
+  const max = input.maxSabores ?? 4;
+  if (!Number.isInteger(max) || max < 1 || max > 4) throw new Error("O limite deve ser de 1 a 4 sabores.");
+}
+
+export function atualizarTamanho(db: Database.Database, input: AtualizarTamanhoInput, usuarioId: number): void {
+  validarDadosTamanho(input);
+  const atual = db.prepare("SELECT codigo FROM tamanhos WHERE id=?").get(input.id) as {codigo:string} | undefined;
+  if (!atual) throw new Error("Tamanho não encontrado.");
+  if (atual.codigo === "unico" && !input.ativo) throw new Error("O preço único é necessário para as bebidas.");
+  db.prepare("UPDATE tamanhos SET nome=?,fatias=?,max_sabores=?,ativo=? WHERE id=?").run(input.nome.trim(),input.fatias ?? null,input.maxSabores,input.ativo?1:0,input.id);
+  registrarAuditoria(db,{usuarioId,acao:"editar_tamanho",entidade:"tamanho",entidadeId:input.id,detalhes:input});
+}
+
+export function editarItemCardapio(db: Database.Database, tipo: string, id: number, nome: string, descricao: string | undefined, usuarioId: number): void {
+  const tabelas: Record<string,string> = { sabor:"sabores",produto:"produtos",borda:"bordas",adicional:"adicionais",categoria:"categorias" };
+  const tabela = tabelas[tipo];
+  if (!tabela) throw new Error("Tipo de cadastro inválido.");
+  const limpo = validarNome(nome);
+  const temDescricao = tipo === "sabor" || tipo === "produto";
+  const info = temDescricao
+    ? db.prepare(`UPDATE ${tabela} SET nome=?,descricao=? WHERE id=? AND deleted_at IS NULL`).run(limpo,descricao?.trim() || null,id)
+    : db.prepare(`UPDATE ${tabela} SET nome=? WHERE id=? AND deleted_at IS NULL`).run(limpo,id);
+  if (!info.changes) throw new Error("Cadastro não encontrado.");
+  registrarAuditoria(db,{usuarioId,acao:"editar_cardapio",entidade:tipo,entidadeId:id,detalhes:{nome:limpo,descricao}});
 }
 
 /** Marcar indisponível hoje (seção 5.7) — some do cardápio/TV na hora, mas não é exclusão: volta amanhã com um clique. */

@@ -56,10 +56,10 @@ export default function ComandaResumo({
   return (
     <>
       <div className="flex-1 overflow-y-auto p-4">
-        <h2 className="mb-3 text-base font-bold tracking-tight text-neutral-800">Comanda</h2>
+        <h2 className="mb-3 text-base font-bold tracking-tight text-neutral-800">Itens do pedido</h2>
 
         {itensAtivos.length === 0 && (
-          <p className="text-sm text-neutral-400">Nenhum item lançado ainda.</p>
+          <p className="text-sm text-neutral-400">Escolha itens no cardápio para adicioná-los ao pedido.</p>
         )}
 
         <ul className="space-y-3">

@@ -39,6 +39,15 @@ describe("EscPosBuilder", () => {
     expect(buffer.subarray(-3)).toEqual(Buffer.from([0x1d, 0x56, 1]));
   });
 
+  it("grava a imagem raster com largura em bytes, altura em pontos e dados intactos", () => {
+    const pontos = Buffer.from([0x80, 0x00, 0x1b, 0xff]);
+    const buffer = new EscPosBuilder().imagemRaster(2, 2, pontos).texto("Recibo").build();
+    expect(buffer.subarray(2, 10)).toEqual(Buffer.from([0x1d, 0x76, 0x30, 0, 2, 0, 2, 0]));
+    expect(buffer.subarray(10, 14)).toEqual(pontos);
+    expect(buffer.subarray(14).toString("latin1")).toBe("\x1bE\x01Recibo\n");
+    expect(() => new EscPosBuilder().imagemRaster(2, 3, pontos)).toThrow(/Dimensões inválidas/);
+  });
+
   it("texto grava a linha seguida de \\n em latin1", () => {
     const buffer = new EscPosBuilder().texto("Pizza Calabresa").build();
     const texto = buffer.toString("latin1");

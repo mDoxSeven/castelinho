@@ -1,3 +1,4 @@
+import { LuLightbulb, LuX } from "react-icons/lu";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type {
   DescontoInput,
@@ -16,6 +17,7 @@ import { Banner, Button, TextInput } from "./ui";
 
 interface FecharContaModalProps {
   comandaId: number;
+  pedidoDeMesa: boolean;
   totalCentavos: number;
   taxaServicoPercentualSugerida: number;
   onFechar: () => void;
@@ -27,7 +29,7 @@ const FORMAS: Array<{ valor: FormaPagamento; label: string }> = [
   { valor: "debito", label: "Débito" },
   { valor: "credito", label: "Crédito" },
   { valor: "pix", label: "Pix" },
-  { valor: "vale_refeicao", label: "Vale-refeição" },
+  { valor: "online", label: "Pagamento online" },
   { valor: "fiado", label: "Fiado" },
 ];
 
@@ -55,13 +57,14 @@ function paraCentavosSeguro(texto: string): number {
  */
 export default function FecharContaModal({
   comandaId,
+  pedidoDeMesa,
   totalCentavos,
   taxaServicoPercentualSugerida,
   onFechar,
   onFechado,
 }: FecharContaModalProps): JSX.Element {
   const [caixaAberto, setCaixaAberto] = useState<boolean | null>(null);
-  const [taxaServicoAceita, setTaxaServicoAceita] = useState(true);
+  const [taxaServicoAceita, setTaxaServicoAceita] = useState(false);
   const [descontoAtivo, setDescontoAtivo] = useState(false);
   const [descontoTipo, setDescontoTipo] = useState<DescontoInput["tipo"]>("percentual");
   const [descontoValor, setDescontoValor] = useState("");
@@ -69,23 +72,20 @@ export default function FecharContaModal({
   const [divisaoN, setDivisaoN] = useState("2");
   const [divisaoAberta, setDivisaoAberta] = useState(false);
   const [enviando, setEnviando] = useState(false);
+  const [imprimirComprovante, setImprimirComprovante] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
   const [fechamento, setFechamento] = useState<FechamentoComandaResultado | null>(null);
   const [sugestaoUpsell, setSugestaoUpsell] = useState<SugestaoUpsell | null>(null);
 
   const proximoId = useRef(1);
   const [pagamentos, setPagamentos] = useState<LinhaPagamento[]>(() => {
-    // Taxa de serviço já entra ligada por padrão (linha abaixo), então o valor
-    // sugerido na primeira forma de pagamento já precisa incluir os 10% —
-    // senão "Restante" nasce errado sem o operador ter mexido em nada.
-    const totalInicial = calcularTotalComDescontoETaxa(totalCentavos, {
-      taxaServicoAceita: true,
-      taxaServicoPercentual: taxaServicoPercentualSugerida,
-    }).totalDevidoCentavos;
-    return [{ id: 0, forma: "dinheiro", valor: (totalInicial / 100).toFixed(2), valorRecebido: "" }];
+    return [{ id: 0, forma: "dinheiro", valor: (totalCentavos / 100).toFixed(2), valorRecebido: "" }];
   });
 
   useEffect(() => {
+    window.castelinho.comandas.buscarComItens(comandaId).then((pedido) => {
+      if (pedido?.pagamentoPrevisto) setPagamentos((linhas) => linhas.map((linha, indice) => indice === 0 ? {...linha, forma: pedido.pagamentoPrevisto!} : linha));
+    });
     window.castelinho.caixa.buscarAberta().then((sessao) => setCaixaAberto(sessao != null));
   }, []);
 
@@ -113,7 +113,19 @@ export default function FecharContaModal({
   }, [totalCentavos, desconto, taxaServicoAceita, taxaServicoPercentualSugerida]);
 
   const totalDevidoCentavos = totalCalc?.totalDevidoCentavos ?? totalCentavos;
+  const totalAnterior = useRef(totalDevidoCentavos);
+  useEffect(() => {
+    const anterior = totalAnterior.current;
+    totalAnterior.current = totalDevidoCentavos;
+    if (anterior === totalDevidoCentavos) return;
+    setPagamentos((linhas) => {
+      const unica = linhas[0];
+      if (linhas.length !== 1 || !unica || paraCentavosSeguro(unica.valor) !== anterior) return linhas;
+      return [{ ...unica, valor: (totalDevidoCentavos / 100).toFixed(2) }];
+    });
+  }, [totalDevidoCentavos]);
   const somaPagamentosCentavos = pagamentos.reduce((acc, linha) => acc + paraCentavosSeguro(linha.valor), 0);
+  const acrescimoCredito = pagamentos.reduce((soma, linha) => soma + (linha.forma === "credito" ? Math.round(paraCentavosSeguro(linha.valor) * 0.05) : 0), 0);
   const restanteCentavos = totalDevidoCentavos - somaPagamentosCentavos;
 
   const partesDivisao = useMemo(() => {
@@ -148,6 +160,7 @@ export default function FecharContaModal({
   }
 
   async function confirmarFechamento(): Promise<void> {
+    if (enviando || fechamento) return;
     setErro(null);
     const pagamentosInput: PagamentoInput[] = pagamentos.map((linha) => ({
       forma: linha.forma,
@@ -159,37 +172,36 @@ export default function FecharContaModal({
     }));
 
     setEnviando(true);
-    const resultado = await window.castelinho.comandas.fechar({
-      comandaId,
-      pagamentos: pagamentosInput,
-      taxaServicoAceita,
-      desconto,
-    });
-    setEnviando(false);
-
-    if (!resultado.ok) {
-      setErro(resultado.mensagem);
-      return;
-    }
-    setFechamento(resultado.dado);
+    try {
+      const resultado = await window.castelinho.comandas.fechar({
+        comandaId, pagamentos: pagamentosInput, imprimirComprovante, taxaServicoAceita, desconto,
+      });
+      if (!resultado.ok) { setErro(resultado.mensagem); return; }
+      setFechamento(resultado.dado);
+    } catch { setErro("Não foi possível confirmar o pagamento. Confira o estado do pedido antes de tentar novamente."); }
+    finally { setEnviando(false); }
   }
 
   return (
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Fechar conta"
+      aria-label="Receber pagamento"
       className="fixed inset-0 z-50 flex items-center justify-center bg-neutral-900/50 p-4 backdrop-blur-[2px]"
     >
-      <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white shadow-xl">
+      <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl bg-white shadow-xl">
         <header className="flex items-center justify-between border-b border-neutral-200 px-5 py-4">
-          <h2 className="text-lg font-bold text-neutral-800">Fechar conta</h2>
-          <button type="button" onClick={onFechar} className="text-neutral-400 hover:text-neutral-600">
-            ✕
+          <h2 className="text-lg font-bold text-neutral-800">Receber pagamento</h2>
+          <button type="button" disabled={enviando} onClick={fechamento ? onFechado : onFechar} aria-label="Fechar" className="text-neutral-400 hover:text-neutral-600">
+            <LuX aria-hidden className="h-5 w-5" />
           </button>
         </header>
 
         <div className="p-5">
+          {!fechamento && <p className="mb-3 rounded bg-amber-50 p-3 text-sm">
+            Crédito acrescenta 5% sobre a parcela. Informe o valor da parcela antes do acréscimo.
+            {acrescimoCredito > 0 && <strong className="block">Acréscimo {formatCentavos(acrescimoCredito)} · Total a cobrar {formatCentavos(totalDevidoCentavos + acrescimoCredito)}</strong>}
+          </p>}
           {fechamento ? (
             <div className="space-y-3">
               <Banner tone="success">
@@ -206,7 +218,7 @@ export default function FecharContaModal({
                     ))}
                 </ul>
               )}
-              <p className="text-xs text-neutral-500">O cupom foi enviado para a impressora do caixa.</p>
+              <p className="text-xs text-neutral-500">{!fechamento.impressao ? "Pagamento registrado sem imprimir comprovante." : fechamento.impressao.impresso ? "Comprovante enviado à impressora do caixa." : `Pagamento registrado. ${fechamento.impressao.mensagem ?? "Confira a fila de impressão."}`}</p>
               <Button variant="secondary" className="w-full" onClick={onFechado}>
                 OK
               </Button>
@@ -223,15 +235,19 @@ export default function FecharContaModal({
           ) : (
             <div className="space-y-5">
               {erro && <Banner tone="error">{erro}</Banner>}
+              <label className="flex items-center gap-3 rounded-lg border border-neutral-200 p-3 text-sm font-semibold">
+                <input type="checkbox" className="h-5 w-5" checked={imprimirComprovante} onChange={(e) => setImprimirComprovante(e.target.checked)} />
+                Imprimir comprovante ao confirmar pagamento
+              </label>
 
               {sugestaoUpsell && (
                 <p className="text-sm text-neutral-500">
-                  💡 Que tal oferecer <strong className="text-neutral-700">{sugestaoUpsell.descricao}</strong>? Sai
+                  <LuLightbulb aria-hidden className="mr-1 inline-block h-4 w-4 text-amber-600" /> Que tal oferecer <strong className="text-neutral-700">{sugestaoUpsell.descricao}</strong>? Sai
                   junto em {Math.round(sugestaoUpsell.taxa * 100)}% dos pedidos parecidos.
                 </p>
               )}
 
-              <div className="flex items-center justify-between rounded-lg bg-neutral-50 px-4 py-3">
+              {pedidoDeMesa && (<div className="flex items-center justify-between rounded-lg bg-neutral-50 px-4 py-3">
                 <div>
                   <p className="text-sm font-semibold text-neutral-700">Taxa de serviço</p>
                   <p className="text-xs text-neutral-500">{taxaServicoPercentualSugerida}% sugerido</p>
@@ -245,7 +261,7 @@ export default function FecharContaModal({
                   />
                   Cliente aceitou
                 </label>
-              </div>
+              </div>)}
 
               <div className="rounded-lg bg-neutral-50 px-4 py-3">
                 <label className="flex items-center gap-2 text-sm font-semibold text-neutral-700">
@@ -319,7 +335,7 @@ export default function FecharContaModal({
                 )}
                 <div className="flex justify-between border-t border-neutral-200 py-1 pt-2 text-base font-bold text-neutral-800">
                   <span>Total a pagar</span>
-                  <span>{formatCentavos(totalDevidoCentavos)}</span>
+                  <span>{formatCentavos(totalDevidoCentavos + acrescimoCredito)}</span>
                 </div>
               </div>
 
@@ -335,6 +351,7 @@ export default function FecharContaModal({
                     <div key={linha.id} className="rounded-lg bg-neutral-50 p-2">
                       <div className="flex items-center gap-2">
                         <select
+                          aria-label="Forma de pagamento"
                           value={linha.forma}
                           onChange={(e) => atualizarLinha(linha.id, { forma: e.target.value as FormaPagamento })}
                           className="h-10 rounded-lg border border-neutral-300 px-2 text-sm"
@@ -351,6 +368,7 @@ export default function FecharContaModal({
                             type="text"
                             inputMode="decimal"
                             value={linha.valor}
+                            aria-label="Valor do pagamento"
                             onChange={(e) => atualizarLinha(linha.id, { valor: e.target.value })}
                             className="h-10 w-full rounded-lg border border-neutral-300 px-2 text-sm"
                           />
@@ -359,9 +377,10 @@ export default function FecharContaModal({
                           <button
                             type="button"
                             onClick={() => removerLinha(linha.id)}
+                            aria-label="Remover forma de pagamento"
                             className="text-neutral-400 hover:text-red-600"
                           >
-                            ✕
+                            <LuX aria-hidden className="h-4 w-4" />
                           </button>
                         )}
                       </div>
@@ -372,6 +391,7 @@ export default function FecharContaModal({
                             type="text"
                             inputMode="decimal"
                             value={linha.valorRecebido}
+                            aria-label="Valor recebido em dinheiro"
                             onChange={(e) => atualizarLinha(linha.id, { valorRecebido: e.target.value })}
                             placeholder="(troco automático)"
                             className="h-9 flex-1 rounded-lg border border-neutral-300 px-2 text-sm"
@@ -427,13 +447,16 @@ export default function FecharContaModal({
                 )}
               </div>
 
-              <Button
-                className="h-12 w-full text-base"
-                onClick={confirmarFechamento}
-                disabled={enviando || restanteCentavos !== 0}
-              >
-                {enviando ? "Fechando…" : "Fechar conta"}
-              </Button>
+              <div className="sticky bottom-0 flex items-center gap-4 border-t border-stone-200 bg-white py-3">
+                <div className="shrink-0">
+                  <p className="text-xs text-stone-600">Total a pagar</p>
+                  <p className="text-lg font-bold tabular-nums">{formatCentavos(totalDevidoCentavos + acrescimoCredito)}</p>
+                </div>
+                <Button className="h-12 flex-1 text-base" onClick={confirmarFechamento}
+                  disabled={enviando || restanteCentavos !== 0}>
+                  {enviando ? "Confirmando…" : "Confirmar pagamento"}
+                </Button>
+              </div>
             </div>
           )}
         </div>

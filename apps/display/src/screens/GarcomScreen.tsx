@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { CardapioCliente, ComandaComItens, ItemSugeridoInput, Mesa, Usuario } from "@castelinho/shared";
+import { criarChaveCarrinho } from "../lib/chaveCarrinho";
 import MontarPizzaCliente from "../components/MontarPizzaCliente";
 import {
   abrirMesaGarcom,
@@ -9,6 +10,7 @@ import {
   cancelarItemGarcom,
   lancarPedidoGarcom,
   loginGarcom,
+  liberarMesaGarcom,
   logoutGarcom,
 } from "../lib/api";
 import { formatCentavos } from "../lib/currency";
@@ -65,6 +67,7 @@ export default function GarcomScreen({ sinalAtualizacao }: GarcomScreenProps): J
   const [cardapio, setCardapio] = useState<CardapioCliente | null>(null);
   const [categoriaId, setCategoriaId] = useState<number | null>(null);
   const [carrinho, setCarrinho] = useState<ItemCarrinho[]>([]);
+  const [rascunhos, setRascunhos] = useState<Record<number, boolean>>({});
   const [aba, setAba] = useState<"pedido" | "comanda">("pedido");
   const [carregandoMesa, setCarregandoMesa] = useState<number | null>(null);
   const [enviando, setEnviando] = useState(false);
@@ -150,6 +153,7 @@ export default function GarcomScreen({ sinalAtualizacao }: GarcomScreenProps): J
       setMesaAtual(mesa);
       setComanda(aberta);
       setCarrinho([]);
+      setRascunhos({});
       setAba("pedido");
     } catch (err) {
       tratarErro(err, "Não foi possível abrir a mesa.");
@@ -159,14 +163,16 @@ export default function GarcomScreen({ sinalAtualizacao }: GarcomScreenProps): J
   }
 
   function adicionarPizza(item: ItemSugeridoInput, precoCentavos: number, descricao: string): void {
+    if (enviando) return;
     setCarrinho((atual) => [
       ...atual,
-      { chave: crypto.randomUUID(), item, descricao, precoUnitarioCentavos: precoCentavos, quantidade: 1 },
+      { chave: criarChaveCarrinho(), item, descricao, precoUnitarioCentavos: precoCentavos, quantidade: 1 },
     ]);
     setAviso("Pizza adicionada à rodada.");
   }
 
   function adicionarProduto(produtoId: number, tamanhoId: number, descricao: string, precoCentavos: number): void {
+    if (enviando) return;
     setCarrinho((atual) => {
       const existente = atual.find(
         (linha) => linha.item.tipo === "produto" && linha.item.produtoId === produtoId && linha.item.tamanhoId === tamanhoId,
@@ -179,7 +185,7 @@ export default function GarcomScreen({ sinalAtualizacao }: GarcomScreenProps): J
       return [
         ...atual,
         {
-          chave: crypto.randomUUID(),
+          chave: criarChaveCarrinho(),
           item: { tipo: "produto", produtoId, tamanhoId, quantidade: 1 },
           descricao,
           precoUnitarioCentavos: precoCentavos,
@@ -191,7 +197,9 @@ export default function GarcomScreen({ sinalAtualizacao }: GarcomScreenProps): J
   }
 
   async function enviarRodada(): Promise<void> {
-    if (!sessao || !comanda || carrinho.length === 0) return;
+    if (enviando || !sessao || !comanda || carrinho.length === 0) return;
+    if (Object.values(rascunhos).some(Boolean)) { setErro("Há uma pizza em montagem. Volte à categoria de pizza e adicione-a à rodada ou descarte a montagem antes de enviar."); return; }
+    if (!window.confirm(`Enviar estes itens à cozinha?\n\n${carrinho.map((linha) => `${linha.quantidade}x ${linha.descricao}`).join("\n")}\n\nTotal: ${formatCentavos(totalCarrinho(carrinho))}`)) return;
     setEnviando(true);
     setErro(null);
     setAviso(null);
@@ -213,6 +221,14 @@ export default function GarcomScreen({ sinalAtualizacao }: GarcomScreenProps): J
     } finally {
       setEnviando(false);
     }
+  }
+
+  async function liberar():Promise<void>{
+    if(!sessao||!mesaAtual||!comanda||enviando)return;
+    if(!window.confirm('Liberar a mesa? O consumo enviado continuará no balcão. Itens da rodada ainda não enviados serão descartados.'))return;
+    setEnviando(true);setErro(null);
+    try{const resultado=await liberarMesaGarcom(sessao.token,mesaAtual.id,comanda.id);setMesaAtual(null);setComanda(null);setCarrinho([]);setAviso(resultado.comandaBalcaoId?'Mesa livre. Comanda #'+resultado.comandaBalcaoId+' mantida no balcão.':'Mesa liberada.');await carregarMesas();}
+    catch(error){tratarErro(error,'Não foi possível liberar a mesa.');}finally{setEnviando(false);}
   }
 
   async function cancelar(itemId: number): Promise<void> {
@@ -270,10 +286,10 @@ export default function GarcomScreen({ sinalAtualizacao }: GarcomScreenProps): J
 
   if (!mesaAtual || !comanda) {
     return (
-      <div className="garcom-terminal flex h-full flex-col bg-neutral-100 text-neutral-900">
+      <div className="garcom-terminal flex h-full min-h-0 flex-col bg-neutral-100 text-neutral-900">
         <header className="flex items-center justify-between bg-neutral-900 px-5 py-4 text-white">
           <div>
-            <h1 className="text-xl font-bold">Mesas</h1>
+            <h1 className="text-xl font-bold">Fazer pedido na mesa</h1>
             <p className="text-sm text-neutral-300">{sessao.usuario.nome}</p>
           </div>
           <div className="flex gap-2">
@@ -281,7 +297,7 @@ export default function GarcomScreen({ sinalAtualizacao }: GarcomScreenProps): J
             <button type="button" onClick={sair} className="rounded-xl bg-white/10 px-4 py-3 font-semibold">Sair</button>
           </div>
         </header>
-        {erro && <p className="m-4 rounded-xl bg-red-50 p-3 text-sm text-red-700">{erro}</p>}
+        {erro && <p className="m-4 rounded-xl bg-red-50 p-3 text-sm text-red-700">{erro}</p>}{aviso&&<p role="status" className="mx-4 mt-3 rounded-xl bg-emerald-50 p-3 text-sm text-emerald-800">{aviso}</p>}
         <main className="grid flex-1 auto-rows-min grid-cols-2 gap-4 overflow-y-auto p-4 sm:grid-cols-3 lg:grid-cols-5">
           {mesas.map((mesa) => {
             const comandaId = comandasPorMesa.get(mesa.id);
@@ -308,9 +324,9 @@ export default function GarcomScreen({ sinalAtualizacao }: GarcomScreenProps): J
   }
 
   return (
-    <div className="garcom-terminal flex h-full flex-col bg-neutral-50 text-neutral-900">
+    <div className="garcom-terminal flex h-full min-h-0 flex-col bg-neutral-50 text-neutral-900">
       <header className="flex items-center justify-between bg-neutral-900 px-4 py-3 text-white">
-        <button type="button" onClick={() => { setMesaAtual(null); setComanda(null); setCarrinho([]); }} className="rounded-xl bg-white/10 px-4 py-3 font-bold">← Mesas</button>
+        <button type="button" disabled={enviando} onClick={() => { if ((carrinho.length || Object.values(rascunhos).some(Boolean)) && !window.confirm("Descartar os itens ainda não enviados desta mesa?")) return; setMesaAtual(null); setComanda(null); setCarrinho([]); setRascunhos({}); }} className="rounded-xl bg-white/10 px-4 py-3 font-bold">← Mesas</button>
         <div className="text-center">
           <h1 className="text-lg font-black">Mesa {mesaAtual.numero}</h1>
           <p className="text-xs text-neutral-300">Comanda #{comanda.id} · {sessao.usuario.nome}</p>
@@ -320,6 +336,8 @@ export default function GarcomScreen({ sinalAtualizacao }: GarcomScreenProps): J
         </button>
       </header>
 
+      <div className="shrink-0 border-b border-neutral-200 bg-white px-4 py-2"><button type="button" disabled={enviando} onClick={liberar} className="min-h-11 rounded-xl bg-emerald-50 px-4 text-sm font-bold text-emerald-800 disabled:opacity-50">Liberar mesa</button></div>
+
       {(erro || aviso) && (
         <div className={`mx-4 mt-3 rounded-xl p-3 text-sm ${erro ? "bg-red-50 text-red-700" : "bg-emerald-50 text-emerald-800"}`}>
           {erro ?? aviso}
@@ -327,10 +345,10 @@ export default function GarcomScreen({ sinalAtualizacao }: GarcomScreenProps): J
       )}
 
       {aba === "comanda" ? (
-        <main className="flex-1 overflow-y-auto p-4">
+        <main className="min-h-0 flex-1 overflow-y-auto p-4">
           <div className="mx-auto max-w-3xl rounded-2xl bg-white p-4 shadow-sm">
             <div className="mb-4 flex items-center justify-between">
-              <h2 className="text-xl font-bold">Itens da comanda</h2>
+              <h2 className="text-xl font-bold">Itens já enviados</h2>
               <strong className="text-castelinho-vermelho">{formatCentavos(comanda.totalCentavos)}</strong>
             </div>
             {itensAtivos.length === 0 ? (
@@ -354,6 +372,7 @@ export default function GarcomScreen({ sinalAtualizacao }: GarcomScreenProps): J
         </main>
       ) : (
         <>
+          <div className="flex shrink-0 gap-2 bg-white px-3 pt-3"><button type="button" onClick={()=>{const categoria=cardapio?.categorias.find(c=>c.tipo==='pizza_salgada'||c.tipo==='pizza_doce');if(categoria)setCategoriaId(categoria.id);}} className="min-h-12 flex-1 rounded-xl bg-castelinho-vermelho px-3 font-bold text-white">Adicionar pizza</button><button type="button" onClick={()=>{const categoria=cardapio?.categorias.find(c=>c.tipo==='produto');if(categoria)setCategoriaId(categoria.id);}} className="min-h-12 flex-1 rounded-xl bg-castelinho-verde px-3 font-bold text-white">Adicionar bebida / produto</button></div>
           <nav className="flex gap-2 overflow-x-auto border-b border-neutral-200 bg-white px-3 py-2">
             {cardapio?.categorias.map((categoria) => (
               <button
@@ -366,21 +385,23 @@ export default function GarcomScreen({ sinalAtualizacao }: GarcomScreenProps): J
               </button>
             ))}
           </nav>
-          <main className="flex-1 overflow-y-auto p-4 pb-32">
+          <main className="min-h-0 flex-1 overflow-y-auto p-4 pb-32">
             {!cardapio && <p className="py-10 text-center text-neutral-400">Carregando cardápio…</p>}
-            {cardapio && categoriaAtual && ehPizza && (
-              <div className="mx-auto max-w-4xl">
+            {cardapio?.categorias.filter((categoria) => categoria.tipo === "pizza_salgada" || categoria.tipo === "pizza_doce").map((categoria) => (
+              <div key={`${comanda.id}-${categoria.id}`} className={`mx-auto max-w-4xl ${categoriaAtual?.id === categoria.id ? "" : "hidden"}`}>
                 <MontarPizzaCliente
-                  sabores={categoriaAtual.sabores}
-                  tamanhos={cardapio.tamanhos.filter((tamanho) => tamanho.codigo !== "unico")}
+                  sabores={categoria.sabores}
+                  tamanhos={cardapio.tamanhos.filter((tamanho) => tamanho.codigo !== "unico" && tamanho.ativo !== false && categoria.sabores.some(sabor => sabor.precos.some(preco => preco.tamanhoId === tamanho.id)))}
                   bordas={cardapio.bordas}
                   adicionais={cardapio.adicionais}
                   politicaMeioAMeio={cardapio.precificacao.politicaMeioAMeio}
                   bordaChargeMode={cardapio.precificacao.bordaChargeMode}
                   onAdicionar={adicionarPizza}
+                  desabilitado={enviando}
+                  onRascunhoChange={(pendente) => setRascunhos((atual) => atual[categoria.id] === pendente ? atual : { ...atual, [categoria.id]: pendente })}
                 />
               </div>
-            )}
+            ))}
             {cardapio && categoriaAtual && !ehPizza && (
               <ul className="mx-auto grid max-w-5xl gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 {categoriaAtual.produtos.filter((produto) => produto.ativo && produto.disponivelHoje).map((produto) => (
@@ -414,14 +435,14 @@ export default function GarcomScreen({ sinalAtualizacao }: GarcomScreenProps): J
 
       {carrinho.length > 0 && (
         <div className="fixed inset-x-0 bottom-0 border-t border-neutral-200 bg-white/95 p-3 shadow-2xl backdrop-blur">
-          <div className="mx-auto flex max-w-5xl items-center gap-3">
+          <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-3">
             <div className="min-w-0 flex-1">
               <p className="font-bold">Rodada: {quantidadeCarrinho} item(ns)</p>
-              <p className="truncate text-sm text-neutral-500">{carrinho.map((linha) => `${linha.quantidade}x ${linha.descricao}`).join(" · ")}</p>
+              <ul className="max-h-24 overflow-y-auto text-sm text-neutral-600">{carrinho.map((linha) => <li key={linha.chave}>{linha.quantidade}x {linha.descricao}</li>)}</ul>
             </div>
-            <button type="button" onClick={() => setCarrinho([])} className="h-14 rounded-xl px-3 text-sm font-bold text-red-600">Limpar</button>
-            <button type="button" onClick={enviarRodada} disabled={enviando} className="h-14 rounded-2xl bg-castelinho-vermelho px-5 font-bold text-white disabled:opacity-50">
-              {enviando ? "Enviando…" : `Enviar à cozinha · ${formatCentavos(totalCarrinho(carrinho))}`}
+            <button type="button" disabled={enviando} onClick={() => { if (window.confirm("Limpar os itens ainda não enviados?")) setCarrinho([]); }} className="h-14 rounded-xl px-3 text-sm font-bold text-red-600">Limpar</button>
+            <button type="button" onClick={enviarRodada} disabled={enviando} className="min-h-14 w-full rounded-2xl bg-castelinho-vermelho px-5 py-3 sm:w-auto font-bold text-white disabled:opacity-50">
+              {enviando ? "Enviando…" : `Enviar pedido à cozinha · ${formatCentavos(totalCarrinho(carrinho))}`}
             </button>
           </div>
         </div>

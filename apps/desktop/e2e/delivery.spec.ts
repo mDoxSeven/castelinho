@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron as electron, expect, test } from "@playwright/test";
+import { configurarPin } from "./configurarPin";
 
 const MAIN_ENTRY = join(__dirname, "..", "out", "main", "index.js");
 
@@ -36,13 +37,14 @@ test("delivery: abre pedido com cliente/endereço novos e a taxa do bairro entra
       await window.getByRole("button", { name: digito, exact: true }).click();
     }
     await window.getByRole("button", { name: "Entrar" }).click();
+    await configurarPin(window);
     await expect(window.getByText("Mapa de mesas")).toBeVisible({ timeout: 15_000 });
 
     const bairros = await window.evaluate(() => window.castelinho.bairros.listar());
     const centro = bairros.find((b) => b.nome === "Centro")!;
 
-    await window.getByRole("button", { name: "+ Delivery" }).click();
-    await expect(window.getByText("Novo pedido delivery")).toBeVisible();
+    await window.getByRole("button", { name: "Delivery Pedido com endereço de entrega" }).click();
+    await expect(window.getByText("Fazer pedido para entrega")).toBeVisible();
 
     await window.getByPlaceholder("(11) 90000-0000").fill("11977778888");
     await window.getByRole("button", { name: "Buscar" }).click();
@@ -54,9 +56,9 @@ test("delivery: abre pedido com cliente/endereço novos e a taxa do bairro entra
 
     await expect(window.getByText(`Taxa de entrega:`)).toContainText("R$ 5,00");
 
-    await window.getByRole("button", { name: "Abrir comanda" }).click();
-    await expect(window.getByText("Comanda #", { exact: false })).toBeVisible({ timeout: 10_000 });
-    await expect(window.getByText("Delivery", { exact: true })).toBeVisible();
+    await window.getByRole("button", { name: "Continuar para os itens" }).click();
+    await expect(window.getByRole("heading", { name: "Anotar itens" })).toBeVisible({ timeout: 10_000 });
+    await expect(window.getByText(/^Delivery · Pedido #/)).toBeVisible();
     await expect(window.getByText("inclui R$ 5,00 de entrega")).toBeVisible();
 
     await window.getByRole("button", { name: "Bebidas" }).click();

@@ -1,4 +1,12 @@
 import type { RealtimeServer } from "@castelinho/realtime";
+import { randomBytes, timingSafeEqual } from "node:crypto";
+
+export const tokenRealtimeDesktop = randomBytes(32).toString("hex");
+
+export function tokenRealtimeDesktopValido(token: string | null): boolean {
+  return token !== null && /^[a-f0-9]{64}$/.test(token) &&
+    timingSafeEqual(Buffer.from(token, "hex"), Buffer.from(tokenRealtimeDesktop, "hex"));
+}
 
 let instancia: RealtimeServer | null = null;
 

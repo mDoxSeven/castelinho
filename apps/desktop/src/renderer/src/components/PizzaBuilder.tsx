@@ -10,7 +10,7 @@ import type {
 import { calcularPrecoItemPizza, correspondeComTolerancia, formatCentavos } from "../lib/shared-runtime";
 import { Button, TextInput } from "./ui";
 
-const MAX_SABORES = 4;
+
 
 export interface NovaPizzaInput {
   tamanhoId: number;
@@ -45,6 +45,7 @@ export default function PizzaBuilder({
   onAdicionar,
 }: PizzaBuilderProps): JSX.Element {
   const [tamanhoId, setTamanhoId] = useState<number | null>(tamanhos[0]?.id ?? null);
+  const MAX_SABORES = tamanhos.find(t => t.id === tamanhoId)?.maxSabores ?? 4;
   const [saborIds, setSaborIds] = useState<number[]>([]);
   const [bordaId, setBordaId] = useState<number | null>(null);
   const [adicionalIds, setAdicionalIds] = useState<number[]>([]);
@@ -136,7 +137,7 @@ export default function PizzaBuilder({
             <button
               key={tamanho.id}
               type="button"
-              onClick={() => setTamanhoId(tamanho.id)}
+              onClick={() => (setTamanhoId(tamanho.id), setSaborIds([]))}
               className={`h-12 min-w-[5rem] rounded-xl px-4 font-semibold transition ${
                 tamanhoId === tamanho.id
                   ? "bg-castelinho-vermelho text-white shadow-sm"
@@ -197,7 +198,7 @@ export default function PizzaBuilder({
           >
             Sem borda
           </button>
-          {bordas.map((borda) => (
+          {bordas.filter(b=>b.ativo && b.precoDefinido!==false).map((borda) => (
             <button
               key={borda.id}
               type="button"
@@ -291,7 +292,7 @@ export default function PizzaBuilder({
           onClick={confirmar}
           disabled={tamanhoId == null || saborIds.length === 0 || enviando}
         >
-          {enviando ? "Adicionando…" : "Adicionar à comanda"}
+          {enviando ? "Adicionando…" : "Adicionar pizza ao pedido"}
         </Button>
       </div>
     </div>

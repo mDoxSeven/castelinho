@@ -2,6 +2,10 @@ import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 
 const KEY_LENGTH = 64;
 
+export function pinDeDemonstracao(pin: string): boolean {
+  return ["1010", "2020", "3030", "4040", "5050", "6060"].includes(pin);
+}
+
 export interface PinHash {
   hash: string;
   salt: string;

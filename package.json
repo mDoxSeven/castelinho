@@ -1,7 +1,7 @@
 {
   "name": "castelinho",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.4.10",
   "description": "Castelinho PDV — sistema de comandas e pedidos da Pizzaria Castelinho",
   "workspaces": [
     "packages/*",
@@ -12,10 +12,17 @@
     "rebuild:native": "electron-rebuild -f -o better-sqlite3 --module-dir apps/desktop -v 36.9.5",
     "build:packages": "npm run build -w packages/shared && npm run build -w packages/core && npm run build -w packages/printing && npm run build -w packages/realtime && npm run build -w packages/db",
     "dev": "npm run build:packages && npm run build -w apps/display && npm run dev -w apps/desktop",
-    "build": "npm run build:packages && npm run build -w apps/display && npm run build -w apps/desktop",
+    "build": "npm run build:packages && npm run typecheck && npm run build -w apps/display && npm run build -w apps/desktop",
+    "typecheck": "npm run typecheck -w apps/desktop && npm run typecheck -w apps/display",
     "test": "npm run build:packages && npm run test -w packages/shared && npm run test -w packages/core && npm run test -w packages/printing && npm run test -w packages/realtime && npm run test -w packages/db",
     "test:e2e": "npm run build && npm run test:e2e -w apps/desktop",
-    "simular:pedidos": "npm run build:packages && npm run simular -w packages/db"
+    "test:api": "npm run test -w packages/db -- --root ../.. apps/desktop/src/main/server.test.ts",
+    "simular:pedidos": "npm run build:packages && npm run simular -w packages/db",
+    "dist:win": "npm run dist -w apps/desktop",
+    "dist:win:local": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/gerar-instalador-windows.ps1",
+    "manual:pdf": "node scripts/gerar-manual.cjs",
+    "test:pacote": "node scripts/verificar-pacote.cjs",
+    "test:relatorio": "npm run test -w packages/db -- --root ../.. packages/db/src/relatorio-diario.test.ts apps/desktop/src/main/emailRelatorios.test.ts"
   },
   "devDependencies": {
     "@electron/rebuild": "^3.7.1",

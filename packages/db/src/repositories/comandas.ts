@@ -46,6 +46,10 @@ import { listarAnomaliasOperacionais } from "./anomalia";
 import { baixarEstoquePorItem, estornarEstoquePorItem, listarAlertasEstoque } from "./estoque";
 
 interface ComandaRow {
+  nota_entrega_json: string | null;
+  pagamento_previsto: FormaPagamento | null;
+  etapa_entrega: import("@castelinho/shared").EtapaEntrega;
+  bebida_promocional: "guarana" | "coca" | "sem" | null;
   id: number;
   tipo: ComandaTipo;
   mesa_id: number | null;
@@ -60,6 +64,10 @@ interface ComandaRow {
 
 function mapComanda(row: ComandaRow): Comanda {
   return {
+    dadosEntregaNota: row.nota_entrega_json ? JSON.parse(row.nota_entrega_json) : null,
+    pagamentoPrevisto: row.pagamento_previsto,
+    etapaEntrega: row.etapa_entrega,
+    bebidaPromocional: row.bebida_promocional,
     id: row.id,
     tipo: row.tipo,
     mesaId: row.mesa_id,
@@ -85,6 +93,73 @@ export interface AbrirComandaInput {
 interface EnderecoParaTaxaRow {
   cliente_id: number;
   taxa_centavos: number | null;
+}
+
+function exigirComandaAberta(db: Database.Database, id: number): Comanda {
+  const comanda = buscarComandaPorId(db, id);
+  if (!comanda || comanda.status !== "aberta") throw new Error("O pedido não está aberto.");
+  return comanda;
+}
+
+/** Uma unidade por pizza ativa. Cada bebida tem sua própria baixa de estoque. */
+function sincronizarBebidaPromocional(db: Database.Database, comandaId: number, usuarioId: number, exigirDisponivel = false): void {
+  const comanda = buscarComandaComItens(db, comandaId);
+  if (comanda.status !== "aberta" || !["delivery", "retirada"].includes(comanda.tipo)) return;
+  const ativos = comanda.itens.filter((item) => !item.canceladoEm);
+  const brindes = ativos.filter((item) => item.bebidaPromocional);
+  const pizzas = ativos.filter((item) => item.tipo === "pizza").reduce((total, item) => total + item.quantidade, 0);
+  const escolha = pizzas > 0 && comanda.bebidaPromocional !== "sem" ? comanda.bebidaPromocional : null;
+  const desejados = escolha ? pizzas : 0;
+  const iguais = brindes.filter((item) => item.bebidaPromocional === escolha);
+  const quantidadeAtual = iguais.reduce((total, item) => total + item.quantidade, 0);
+  if (brindes.length === iguais.length && quantidadeAtual === desejados) return;
+  if (!escolha) {
+    for (const item of brindes) cancelarItem(db, item.id, "Cortesia retirada: pedido sem pizzas ou brinde recusado.", usuarioId, false);
+    return;
+  }
+  // Preserve os brindes já lançados, retirando primeiro os mais recentes ainda não entregues.
+  if (brindes.length === iguais.length && quantidadeAtual > desejados) {
+    const removiveis = iguais.filter((item) => item.status !== "entregue").reverse();
+    let excesso = quantidadeAtual - desejados;
+    for (const item of removiveis) {
+      if (excesso <= 0) break;
+      cancelarItem(db, item.id, "Cortesia retirada: pizza cancelada.", usuarioId, false);
+      excesso -= item.quantidade;
+    }
+    if (excesso > 0) throw new Error("Não é possível retirar uma bebida promocional já entregue.");
+    return;
+  }
+  const opcoes = db.prepare(`SELECT p.id, p.nome, pp.tamanho_id FROM produtos p JOIN produto_preco pp ON pp.produto_id=p.id
+    JOIN tamanhos t ON t.id=pp.tamanho_id WHERE p.ativo=1 AND p.disponivel_hoje=1 AND p.deleted_at IS NULL AND t.ativo=1`).all() as Array<{id:number;nome:string;tamanho_id:number}>;
+  const produto = opcoes.find((item) => {
+    const nome = item.nome.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
+    return (escolha === "guarana" ? /^guarana 1\s*(litro|l)$/ : /^coca[- ]?cola 1\s*(litro|l)$/).test(nome);
+  });
+  if (!produto) { if (exigirDisponivel) throw new Error("Bebida de 1 litro indisponível no cardápio. Confira o cadastro ou escolha sem brinde."); return; }
+  for (const item of brindes) {
+    if (item.bebidaPromocional !== escolha) cancelarItem(db, item.id, "Troca da bebida promocional.", usuarioId, false);
+  }
+  const preco = escolha === "coca" ? 300 : 0;
+  for (let i = quantidadeAtual; i < desejados; i++) {
+    const info = db.prepare(`INSERT INTO comanda_itens (comanda_id,tipo,produto_id,tamanho_id,quantidade,preco_unitario_centavos,criado_por_usuario_id,bebida_promocional)
+    VALUES (?,'produto',?,?,1,?,?,?)`).run(comandaId, produto.id, produto.tamanho_id, preco, usuarioId, escolha);
+    const itemId = Number(info.lastInsertRowid);
+    inserirAdicionaisEObservacoes(db, itemId, [], [escolha === "coca" ? "Troca do Guaraná cortesia por Coca-Cola 1 L: + R$ 3,00" : "Guaraná 1 L cortesia"]);
+    baixarEstoquePorItem(db, itemId, usuarioId);
+    registrarEvento(db, "item.lancado", { itemId, comandaId, bebidaPromocional: escolha, precoCentavos: preco }, usuarioId);
+  }
+}
+
+export function definirBebidaPromocional(db: Database.Database, comandaId: number, escolha: "guarana" | "coca" | "sem", usuarioId: number): ComandaComItens {
+  if (!["guarana", "coca", "sem"].includes(escolha)) throw new Error("Escolha uma bebida promocional válida.");
+  return db.transaction(() => {
+    const comanda = exigirComandaAberta(db, comandaId);
+    if (!["delivery", "retirada"].includes(comanda.tipo)) throw new Error("A cortesia é exclusiva de entrega e retirada.");
+    db.prepare("UPDATE comandas SET bebida_promocional=? WHERE id=?").run(escolha, comandaId);
+    sincronizarBebidaPromocional(db, comandaId, usuarioId, true);
+    registrarAuditoria(db, { usuarioId, acao: "bebida_promocional", entidade: "comanda", entidadeId: comandaId, detalhes: { anterior: comanda.bebidaPromocional, escolha } });
+    return buscarComandaComItens(db, comandaId);
+  })();
 }
 
 /**
@@ -117,8 +192,8 @@ export function abrirComanda(db: Database.Database, input: AbrirComandaInput): C
   const abrir = db.transaction((): number => {
     const info = db
       .prepare(
-        `INSERT INTO comandas (tipo, mesa_id, cliente_id, endereco_id, taxa_entrega_centavos, usuario_abertura_id, observacoes)
-         VALUES (@tipo, @mesaId, @clienteId, @enderecoId, @taxaEntregaCentavos, @usuarioAberturaId, @observacoes)`,
+        `INSERT INTO comandas (tipo, mesa_id, cliente_id, endereco_id, taxa_entrega_centavos, usuario_abertura_id, observacoes, bebida_promocional)
+         VALUES (@tipo, @mesaId, @clienteId, @enderecoId, @taxaEntregaCentavos, @usuarioAberturaId, @observacoes, @bebidaPromocional)`,
       )
       .run({
         tipo: input.tipo,
@@ -128,6 +203,7 @@ export function abrirComanda(db: Database.Database, input: AbrirComandaInput): C
         taxaEntregaCentavos,
         usuarioAberturaId: input.usuarioAberturaId,
         observacoes: input.observacoes ?? null,
+        bebidaPromocional: input.tipo === "delivery" || input.tipo === "retirada" ? "guarana" : null,
       });
     const comandaId = Number(info.lastInsertRowid);
 
@@ -175,6 +251,26 @@ export function listarComandasAbertas(db: Database.Database): Comanda[] {
   return rows.map(mapComanda);
 }
 
+/** Exclusão lógica: não registra recebimento nem apaga os itens/auditoria. */
+export function cancelarComanda(db: Database.Database, comandaId: number, motivo: string, usuarioId: number): void {
+  if (!motivo.trim()) throw new Error("Informe o motivo do cancelamento do pedido.");
+  db.transaction(() => {
+    const comanda = buscarComandaComItens(db, comandaId);
+    if (comanda.status !== "aberta") throw new Error("Somente pedidos em aberto podem ser excluídos.");
+    if (listarPagamentosPorComanda(db, comandaId).length) throw new Error("O pedido possui pagamentos. Faça o estorno antes de cancelar.");
+    const ativos = comanda.itens.filter((item) => !item.canceladoEm);
+    if (ativos.some((item) => item.status === "entregue")) throw new Error("Há itens já entregues. Receba o pagamento para fechar este pedido.");
+    for (const item of ativos) cancelarItem(db, item.id, motivo, usuarioId, false);
+    db.prepare("UPDATE comandas SET status='fechada', fechada_em=strftime('%Y-%m-%dT%H:%M:%fZ','now'), deleted_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?").run(comandaId);
+    db.prepare("UPDATE fila_impressao SET status='falhou', ultimo_erro='Pedido excluído: impressão cancelada.', updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE comanda_id=? AND status IN ('pendente','falhou')").run(comandaId);
+    if (comanda.mesaId != null && !buscarComandaAbertaPorMesa(db, comanda.mesaId)) {
+      db.prepare("UPDATE mesas SET status='livre', updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?").run(comanda.mesaId);
+    }
+    registrarAuditoria(db, { usuarioId, acao: "cancelar_comanda", entidade: "comanda", entidadeId: comandaId, detalhes: { motivo: motivo.trim(), itens: ativos.map((item) => item.id) } });
+    registrarEvento(db, "comanda.cancelada", { comandaId, motivo: motivo.trim() }, usuarioId);
+  })();
+}
+
 /** Conta ocorrências repetidas (ex.: "queijo extra" escolhido 2x vira quantidade 2). */
 function agruparContagem(ids: number[]): Array<{ id: number; quantidade: number }> {
   const contagem = new Map<number, number>();
@@ -193,7 +289,7 @@ function buscarAdicionaisInfo(db: Database.Database, adicionalIds: number[]): Ad
   return agruparContagem(adicionalIds).map(({ id, quantidade }) => {
     const row = db
       .prepare<[number], { nome: string; preco_centavos: number }>(
-        "SELECT nome, preco_centavos FROM adicionais WHERE id = ? AND deleted_at IS NULL",
+        "SELECT nome, preco_centavos FROM adicionais WHERE id = ? AND ativo = 1 AND deleted_at IS NULL",
       )
       .get(id);
     if (!row) throw new Error(`Adicional ${id} não encontrado.`);
@@ -241,14 +337,18 @@ interface ItemPizzaCalculado {
  * lugar com essa conta, pra nunca divergir entre os dois caminhos.
  */
 function calcularItemPizza(db: Database.Database, input: ItemPizzaCalculavel): ItemPizzaCalculado {
+  const tamanho = db.prepare("SELECT nome, ativo, max_sabores, codigo FROM tamanhos WHERE id=?").get(input.tamanhoId) as { nome: string; ativo: number; max_sabores: number; codigo: string } | undefined;
+  if (!tamanho || !tamanho.ativo || tamanho.codigo === "unico") throw new Error("Tamanho de pizza indisponível.");
+  if (input.saborIds.length < 1 || input.saborIds.length > tamanho.max_sabores) throw new Error(`A pizza ${tamanho.nome} permite até ${tamanho.max_sabores} sabores.`);
+  if (new Set(input.saborIds).size !== input.saborIds.length) throw new Error("Escolha cada sabor apenas uma vez.");
   const config = buscarConfiguracoesPrecificacao(db);
 
   const saborRows = db
     .prepare<
       number[],
-      { sabor_id: number; nome: string; preco_centavos: number }
+      { sabor_id: number; nome: string; preco_centavos: number; disponivel: number }
     >(
-      `SELECT s.id AS sabor_id, s.nome, sp.preco_centavos
+      `SELECT s.id AS sabor_id, s.nome, sp.preco_centavos, (s.ativo AND s.disponivel_hoje) AS disponivel
        FROM sabores s
        JOIN sabor_preco sp ON sp.sabor_id = s.id AND sp.tamanho_id = ?
        WHERE s.id IN (${input.saborIds.map(() => "?").join(",")}) AND s.deleted_at IS NULL`,
@@ -258,6 +358,7 @@ function calcularItemPizza(db: Database.Database, input: ItemPizzaCalculavel): I
   const sabores = input.saborIds.map((saborId) => {
     const row = saborRows.find((r) => r.sabor_id === saborId);
     if (!row) throw new Error(`Sabor ${saborId} não tem preço cadastrado para o tamanho escolhido.`);
+    if (!row.disponivel) throw new Error(`${row.nome} está indisponível.`);
     return { saborId, nome: row.nome, precoCentavos: row.preco_centavos };
   });
 
@@ -266,7 +367,7 @@ function calcularItemPizza(db: Database.Database, input: ItemPizzaCalculavel): I
   if (input.bordaId != null) {
     const bordaRow = db
       .prepare<[number], { nome: string; preco_centavos: number }>(
-        "SELECT nome, preco_centavos FROM bordas WHERE id = ? AND deleted_at IS NULL",
+        "SELECT nome, preco_centavos FROM bordas WHERE id = ? AND ativo = 1 AND preco_definido = 1 AND deleted_at IS NULL",
       )
       .get(input.bordaId);
     if (!bordaRow) throw new Error("Borda não encontrada.");
@@ -298,6 +399,7 @@ export interface AdicionarItemPizzaInput extends NovoItemPizzaInput {
 
 /** Lança uma pizza (1 a 4 sabores) na comanda, com preço calculado por `packages/core`. */
 export function adicionarItemPizza(db: Database.Database, input: AdicionarItemPizzaInput): ComandaItem {
+  exigirComandaAberta(db, input.comandaId);
   const { precoCentavos, sabores, bordaNome, adicionaisInfo } = calcularItemPizza(db, input);
 
   const inserir = db.transaction((): number => {
@@ -336,7 +438,11 @@ export function adicionarItemPizza(db: Database.Database, input: AdicionarItemPi
     return itemId;
   });
 
-  return buscarItemPorId(db, inserir());
+  return db.transaction(() => {
+    const itemId = inserir();
+    sincronizarBebidaPromocional(db, input.comandaId, input.criadoPorUsuarioId);
+    return buscarItemPorId(db, itemId);
+  })();
 }
 
 export interface ItemProdutoCalculavel {
@@ -355,11 +461,14 @@ interface ItemProdutoCalculado {
 /** Mesmo raciocínio de `calcularItemPizza`: único lugar que calcula preço de produto, usado por lançamento real e preview. */
 function calcularItemProduto(db: Database.Database, input: ItemProdutoCalculavel): ItemProdutoCalculado {
   const produtoPrecoRow = db
-    .prepare<[number, number], { preco_centavos: number }>(
-      "SELECT preco_centavos FROM produto_preco WHERE produto_id = ? AND tamanho_id = ?",
+    .prepare<[number, number], { preco_centavos: number; nome: string; disponivel: number }>(
+      `SELECT pp.preco_centavos, p.nome, (p.ativo AND p.disponivel_hoje) AS disponivel
+       FROM produto_preco pp JOIN produtos p ON p.id = pp.produto_id
+       WHERE pp.produto_id = ? AND pp.tamanho_id = ? AND p.deleted_at IS NULL`,
     )
     .get(input.produtoId, input.tamanhoId);
   if (!produtoPrecoRow) throw new Error("Produto sem preço cadastrado para este tamanho.");
+  if (!produtoPrecoRow.disponivel) throw new Error(`${produtoPrecoRow.nome} está indisponível.`);
 
   const adicionaisInfo = buscarAdicionaisInfo(db, input.adicionalIds ?? []);
   const precoAdicionais = calcularPrecoAdicionais(
@@ -367,6 +476,7 @@ function calcularItemProduto(db: Database.Database, input: ItemProdutoCalculavel
   );
   const precoCentavos = produtoPrecoRow.preco_centavos + precoAdicionais;
   const quantidade = input.quantidade ?? 1;
+  if (!Number.isSafeInteger(quantidade) || quantidade <= 0) throw new Error("Quantidade inválida.");
 
   return { precoCentavos, adicionaisInfo, quantidade };
 }
@@ -382,6 +492,7 @@ export interface AdicionarItemProdutoInput extends NovoItemProdutoInput {
 
 /** Lança um item de catálogo comum (bebida, calzone, esfiha, porção, sobremesa) na comanda. */
 export function adicionarItemProduto(db: Database.Database, input: AdicionarItemProdutoInput): ComandaItem {
+  exigirComandaAberta(db, input.comandaId);
   const { precoCentavos, adicionaisInfo, quantidade } = calcularItemProduto(db, input);
 
   const inserir = db.transaction((): number => {
@@ -415,7 +526,11 @@ export function adicionarItemProduto(db: Database.Database, input: AdicionarItem
     return itemId;
   });
 
-  return buscarItemPorId(db, inserir());
+  return db.transaction(() => {
+    const itemId = inserir();
+    sincronizarBebidaPromocional(db, input.comandaId, input.criadoPorUsuarioId);
+    return buscarItemPorId(db, itemId);
+  })();
 }
 
 /** Cancelar item exige motivo e registra quem cancelou (seção 5.2), e nunca depois de entregue. */
@@ -424,6 +539,7 @@ export function cancelarItem(
   itemId: number,
   motivo: string,
   usuarioId: number,
+  atualizarPromocao = true,
 ): void {
   if (motivo.trim().length === 0) {
     throw new Error("Informe o motivo do cancelamento.");
@@ -457,6 +573,12 @@ export function cancelarItem(
       detalhes: { motivo: motivo.trim() },
     });
     registrarEvento(db, "item.cancelado", { itemId, motivo: motivo.trim() }, usuarioId);
+    if (atualizarPromocao) {
+      const item = buscarItemPorId(db, itemId);
+      exigirComandaAberta(db, item.comandaId);
+      if (item.bebidaPromocional) db.prepare("UPDATE comandas SET bebida_promocional='sem' WHERE id=?").run(item.comandaId);
+      sincronizarBebidaPromocional(db, item.comandaId, usuarioId);
+    }
   });
   cancelar();
 }
@@ -502,6 +624,13 @@ export function atualizarStatusItem(
     "UPDATE comanda_itens SET status = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?",
   ).run(novoStatus, itemId);
 
+  const item = buscarItemPorId(db, itemId);
+  if (novoStatus === "em_preparo") {
+    db.prepare("UPDATE comandas SET etapa_entrega='em_preparo' WHERE id=? AND tipo='delivery' AND etapa_entrega IN ('recebido','cozinha')").run(item.comandaId);
+  }
+  if (novoStatus === "pronto") {
+    db.prepare("UPDATE comandas SET etapa_entrega='pronto' WHERE id=? AND tipo='delivery' AND etapa_entrega IN ('recebido','cozinha','em_preparo') AND NOT EXISTS (SELECT 1 FROM comanda_itens WHERE comanda_id=? AND cancelado_em IS NULL AND status IN ('pendente','em_preparo'))").run(item.comandaId,item.comandaId);
+  }
   registrarEvento(db, "item.status_mudou", { itemId, status: novoStatus }, usuarioId);
 
   return buscarItemPorId(db, itemId);
@@ -728,6 +857,7 @@ export function listarComandasProntas(db: Database.Database): ComandaPronta[] {
 }
 
 interface ComandaItemRow {
+  bebida_promocional: "guarana" | "coca" | null;
   id: number;
   comanda_id: number;
   tipo: "pizza" | "produto";
@@ -749,7 +879,7 @@ const SELECT_ITEM = `
   SELECT ci.id, ci.comanda_id, ci.tipo, ci.produto_id, p.nome AS produto_nome,
          ci.tamanho_id, t.nome AS tamanho_nome, ci.borda_id, b.nome AS borda_nome,
          ci.quantidade, ci.preco_unitario_centavos, ci.status, ci.created_at,
-         ci.cancelado_em, ci.cancelado_motivo
+         ci.cancelado_em, ci.cancelado_motivo, ci.bebida_promocional
   FROM comanda_itens ci
   LEFT JOIN produtos p ON p.id = ci.produto_id
   LEFT JOIN tamanhos t ON t.id = ci.tamanho_id
@@ -784,6 +914,7 @@ function mapItemRow(db: Database.Database, row: ComandaItemRow): ComandaItem {
     .all(row.id);
 
   return {
+    bebidaPromocional: row.bebida_promocional,
     id: row.id,
     comandaId: row.comanda_id,
     tipo: row.tipo,
@@ -889,17 +1020,22 @@ export function fecharComanda(
   }
 
   const configPrecificacao = buscarConfiguracoesPrecificacao(db);
-  const { totalDevidoCentavos, descontoCentavos, taxaServicoCentavos } = calcularTotalComDescontoETaxa(
+  const { totalDevidoCentavos: totalBaseCentavos, descontoCentavos, taxaServicoCentavos } = calcularTotalComDescontoETaxa(
     comanda.totalCentavos,
     {
       desconto: input.desconto,
-      taxaServicoAceita: input.taxaServicoAceita,
+      taxaServicoAceita: comanda.tipo === "mesa" && input.taxaServicoAceita,
       taxaServicoPercentual: configPrecificacao.taxaServicoPercentual,
     },
   );
 
+  validarSomaPagamentos(input.pagamentos, totalBaseCentavos);
+  const acrescimoCreditoCentavos = input.pagamentos.reduce((total, p) => total + (p.forma === "credito" ? Math.round(p.valorCentavos * 0.05) : 0), 0);
+  const totalDevidoCentavos = totalBaseCentavos + acrescimoCreditoCentavos;
   const pagamentosComTroco = input.pagamentos.map((pagamento) => ({
     ...pagamento,
+    valorCentavos: pagamento.valorCentavos + (pagamento.forma === "credito" ? Math.round(pagamento.valorCentavos * 0.05) : 0),
+    acrescimoCreditoCentavos: pagamento.forma === "credito" ? Math.round(pagamento.valorCentavos * 0.05) : 0,
     trocoCentavos:
       pagamento.forma === "dinheiro" && pagamento.valorRecebidoCentavos != null
         ? calcularTroco(pagamento.valorRecebidoCentavos, pagamento.valorCentavos)
@@ -910,14 +1046,15 @@ export function fecharComanda(
 
   const fechar = db.transaction((): void => {
     const inserirPagamento = db.prepare(
-      `INSERT INTO pagamentos (comanda_id, caixa_sessao_id, forma, valor_centavos, troco_centavos, usuario_id)
-       VALUES (@comandaId, @caixaSessaoId, @forma, @valorCentavos, @trocoCentavos, @usuarioId)`,
+      `INSERT INTO pagamentos (comanda_id, caixa_sessao_id, forma, valor_centavos, troco_centavos, usuario_id, acrescimo_credito_centavos)
+       VALUES (@comandaId, @caixaSessaoId, @forma, @valorCentavos, @trocoCentavos, @usuarioId, @acrescimoCreditoCentavos)`,
     );
     for (const pagamento of pagamentosComTroco) {
       inserirPagamento.run({
         comandaId: input.comandaId,
         caixaSessaoId: caixaAberto.id,
         forma: pagamento.forma,
+        acrescimoCreditoCentavos: pagamento.acrescimoCreditoCentavos,
         valorCentavos: pagamento.valorCentavos,
         trocoCentavos: pagamento.trocoCentavos,
         usuarioId,
@@ -926,8 +1063,8 @@ export function fecharComanda(
 
     db.prepare(
       `UPDATE comandas SET status = 'fechada', fechada_em = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
-       updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?`,
-    ).run(input.comandaId);
+       pagamento_previsto = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?`,
+    ).run(input.pagamentos.length === 1 ? input.pagamentos[0]!.forma : null, input.comandaId);
 
     if (comanda.tipo === "mesa" && comanda.mesaId != null) {
       db.prepare(
@@ -962,6 +1099,7 @@ export function fecharComanda(
 
   return {
     comanda: buscarComandaPorId(db, input.comandaId)!,
+    acrescimoCreditoCentavos,
     totalOriginalCentavos: comanda.totalCentavos,
     descontoCentavos,
     taxaServicoCentavos,
@@ -969,4 +1107,45 @@ export function fecharComanda(
     pagamentos: listarPagamentosPorComanda(db, input.comandaId),
     pixBRCode: null,
   };
+}
+
+export function configurarPedido(db: Database.Database, id: number, pagamento: FormaPagamento | null, etapa: import("@castelinho/shared").EtapaEntrega, usuarioId: number): ComandaComItens {
+  return db.transaction(() => {
+    const pedido = buscarComandaPorId(db, id);
+    if (!pedido) throw new Error("Pedido inexistente.");
+    if (pagamento !== null && !["dinheiro","debito","credito","pix","online","fiado"].includes(pagamento)) throw new Error("Pagamento invalido.");
+    if (!["recebido","cozinha","em_preparo","pronto","saiu_entrega","entregue"].includes(etapa)) throw new Error("Etapa invalida.");
+    if (pedido.status === "fechada" && pagamento !== pedido.pagamentoPrevisto) throw new Error("Pagamento ja registrado.");
+    db.prepare("UPDATE comandas SET pagamento_previsto=?, etapa_entrega=?, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=? AND deleted_at IS NULL").run(pagamento, etapa, id);
+    registrarAuditoria(db, {usuarioId, acao:"configurar_pedido", entidade:"comanda", entidadeId:id, detalhes:{pagamento, etapa}});
+    registrarEvento(db, "item.status_mudou", {comandaId:id}, usuarioId);
+    return buscarComandaComItens(db,id);
+  })();
+}
+
+export function listarDeliveryEmAndamento(db: Database.Database): Comanda[] {
+  return db.prepare<[], ComandaRow>("SELECT * FROM comandas WHERE tipo='delivery' AND deleted_at IS NULL AND etapa_entrega!='entregue' ORDER BY aberta_em").all().map(mapComanda);
+}
+
+export function vincularClienteDelivery(db: Database.Database, id: number, clienteId: number, enderecoId: number, usuarioId: number): ComandaComItens {
+  return db.transaction(() => {
+    const pedido = exigirComandaAberta(db, id);
+    if (pedido.tipo !== "delivery") throw new Error("O pedido precisa ser delivery.");
+    if (listarPagamentosPorComanda(db, id).length) throw new Error("O pedido possui pagamentos.");
+    if (pedido.clienteId === clienteId && pedido.enderecoId === enderecoId) return buscarComandaComItens(db,id);
+    const endereco = db.prepare<[number, number], {taxa: number}>(
+      `SELECT COALESCE(bt.taxa_centavos,0) AS taxa FROM enderecos e
+       JOIN clientes cl ON cl.id=e.cliente_id
+       LEFT JOIN bairros_taxa bt ON bt.id=e.bairro_taxa_id
+       WHERE e.id=? AND e.cliente_id=? AND e.deleted_at IS NULL AND cl.deleted_at IS NULL`
+    ).get(enderecoId, clienteId);
+    if (!endereco) throw new Error("Selecione um endereco valido desse cliente.");
+    db.prepare(`UPDATE comandas SET cliente_id=?,endereco_id=?,taxa_entrega_centavos=?,
+      nota_entrega_json=NULL,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?`)
+      .run(clienteId,enderecoId,endereco.taxa,id);
+    registrarAuditoria(db, {usuarioId,acao:"vincular_cliente_delivery",entidade:"comanda",entidadeId:id,
+      detalhes:{clienteId,enderecoId,taxaEntregaCentavos:endereco.taxa}});
+    registrarEvento(db,"item.status_mudou",{comandaId:id},usuarioId);
+    return buscarComandaComItens(db,id);
+  })();
 }

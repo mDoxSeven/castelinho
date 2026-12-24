@@ -137,6 +137,14 @@ describe("pedidos sugeridos (pedido via QR da mesa)", () => {
     expect(buscarMesaPorId(db, mesaId)?.status).toBe("ocupada");
   });
 
+  it("confere a disponibilidade novamente ao aceitar e preserva o pedido pendente", () => {
+    const pedido = criarPedidoSugerido(db, { mesaId, itens: [pizzaMussarelaCalabresa()] });
+    db.prepare("UPDATE sabores SET disponivel_hoje = 0 WHERE id = ?").run(calabresa);
+    expect(() => aceitarPedidoSugerido(db, pedido.id, usuarioId)).toThrow(/indisponível/);
+    expect(buscarComandaAbertaPorMesa(db, mesaId)).toBeNull();
+    expect(buscarPedidoSugeridoPorId(db, pedido.id)?.status).toBe("pendente");
+  });
+
   it("aceitar ou recusar de novo um pedido já respondido rejeita", () => {
     const pedido = criarPedidoSugerido(db, { mesaId, itens: [pizzaMussarelaCalabresa()] });
     recusarPedidoSugerido(db, pedido.id, usuarioId);

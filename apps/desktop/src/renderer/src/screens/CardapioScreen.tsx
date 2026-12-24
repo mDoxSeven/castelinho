@@ -1,3 +1,7 @@
+import HistoricoPrecos from "../components/HistoricoPrecos";
+import EditarCadastroInline from "../components/EditarCadastroInline";
+import EditarTamanhos from "../components/EditarTamanhos";
+import AtalhosDaTela from "../components/AtalhosDaTela";
 import { useEffect, useState, type ReactNode } from "react";
 import type { BairroTaxa, BordaChargeMode, ConfiguracoesPrecificacao, PoliticaMeioAMeio } from "@castelinho/shared";
 import { reaisParaCentavos } from "../lib/shared-runtime";
@@ -166,6 +170,9 @@ function NovoItemExpansivel({
 
 function NovoSaborForm({ categoriaId, onCriado }: { categoriaId: number; onCriado: () => void }): JSX.Element {
   const [nome, setNome] = useState("");
+  const [descricao,setDescricao]=useState("");
+  const [precos,setPrecos]=useState<Record<number,string>>({});
+  const tamanhos=useCardapioStore(s=>s.cardapio?.tamanhos??[]).filter(t=>t.codigo!=="unico"&&t.ativo!==false);
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
 
@@ -182,6 +189,8 @@ function NovoSaborForm({ categoriaId, onCriado }: { categoriaId: number; onCriad
               className="h-10"
             />
           </Field>
+          <Field label="Ingredientes" className="min-w-[220px] flex-1"><TextInput value={descricao} onChange={e=>setDescricao(e.target.value)} placeholder="Ingredientes do sabor"/></Field>
+          {tamanhos.map(t=><Field key={t.id} label={`${t.nome} (R$)`} className="w-32"><TextInput inputMode="decimal" value={precos[t.id]??""} onChange={e=>setPrecos({...precos,[t.id]:e.target.value})} placeholder="0,00"/></Field>)}
           <Button
             variant="secondary"
             size="sm"
@@ -194,7 +203,10 @@ function NovoSaborForm({ categoriaId, onCriado }: { categoriaId: number; onCriad
               }
               setErro(null);
               setSalvando(true);
-              const resultado = await window.castelinho.cardapio.criarSabor({ categoriaId, nome: nome.trim() });
+              let valores: Array<{tamanhoId:number;precoCentavos:number}>;
+              try { valores=tamanhos.map(t=>{if(!precos[t.id]?.trim()) throw new Error();return {tamanhoId:t.id,precoCentavos:reaisParaCentavos(precos[t.id]!)};}); }
+              catch {setErro("Informe o preço de cada tamanho.");setSalvando(false);return;}
+              const resultado = await window.castelinho.cardapio.criarSabor({ categoriaId, nome: nome.trim(), descricao, precos:valores });
               setSalvando(false);
               if (!resultado.ok) {
                 setErro(resultado.mensagem);
@@ -218,6 +230,7 @@ function NovoSaborForm({ categoriaId, onCriado }: { categoriaId: number; onCriad
 
 function NovoProdutoForm({ categoriaId, onCriado }: { categoriaId: number; onCriado: () => void }): JSX.Element {
   const [nome, setNome] = useState("");
+  const [preco,setPreco]=useState("");
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
 
@@ -234,6 +247,7 @@ function NovoProdutoForm({ categoriaId, onCriado }: { categoriaId: number; onCri
               className="h-10"
             />
           </Field>
+          <Field label="Preço de venda (R$)" className="w-40"><TextInput inputMode="decimal" value={preco} onChange={e=>setPreco(e.target.value)} placeholder="Ex.: 6,00"/></Field>
           <Button
             variant="secondary"
             size="sm"
@@ -246,13 +260,16 @@ function NovoProdutoForm({ categoriaId, onCriado }: { categoriaId: number; onCri
               }
               setErro(null);
               setSalvando(true);
-              const resultado = await window.castelinho.cardapio.criarProduto({ categoriaId, nome: nome.trim() });
+              let precoCentavos:number;
+              try{if(!preco.trim())throw new Error();precoCentavos=reaisParaCentavos(preco);}catch{setErro("Informe um preço de venda válido.");setSalvando(false);return;}
+              const resultado = await window.castelinho.cardapio.criarProduto({ categoriaId, nome: nome.trim(),precoCentavos });
               setSalvando(false);
               if (!resultado.ok) {
                 setErro(resultado.mensagem);
                 return;
               }
               setNome("");
+              setPreco("");
               fechar();
               onCriado();
             }}
@@ -467,9 +484,9 @@ function NovaCategoriaForm({ onCriado }: { onCriado: () => void }): JSX.Element 
 }
 
 function NovoTamanhoForm({ onCriado }: { onCriado: () => void }): JSX.Element {
-  const [codigo, setCodigo] = useState("");
   const [nome, setNome] = useState("");
   const [fatias, setFatias] = useState("");
+  const [maxSabores,setMaxSabores]=useState(2);
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
 
@@ -478,12 +495,6 @@ function NovoTamanhoForm({ onCriado }: { onCriado: () => void }): JSX.Element {
       <p className="mb-2 text-sm font-semibold text-neutral-600">Novo tamanho</p>
       {erro && <p className="mb-2 text-xs text-red-600">{erro}</p>}
       <div className="space-y-2">
-        <TextInput
-          value={codigo}
-          onChange={(e) => setCodigo(e.target.value)}
-          placeholder="Código único (ex.: gigante)"
-          className="h-10"
-        />
         <TextInput value={nome} onChange={(e) => setNome(e.target.value)} placeholder="Nome (ex.: Gigante)" className="h-10" />
         <TextInput
           inputMode="numeric"
@@ -492,29 +503,30 @@ function NovoTamanhoForm({ onCriado }: { onCriado: () => void }): JSX.Element {
           placeholder="Fatias (opcional)"
           className="h-10"
         />
+        <Field label="Máximo de sabores"><TextInput type="number" min={1} max={4} value={maxSabores} onChange={e=>setMaxSabores(Number(e.target.value))}/></Field>
         <Button
           variant="secondary"
           size="sm"
           className="h-10 w-full"
           disabled={salvando}
           onClick={async () => {
-            if (codigo.trim().length === 0 || nome.trim().length === 0) {
-              setErro("Informe código e nome.");
+            if (nome.trim().length === 0) {
+              setErro("Informe o nome do tamanho.");
               return;
             }
             setErro(null);
             setSalvando(true);
             const resultado = await window.castelinho.cardapio.criarTamanho({
-              codigo: codigo.trim(),
+              codigo: nome.trim().normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "_"),
               nome: nome.trim(),
               fatias: fatias.trim() ? Number(fatias) : undefined,
+              maxSabores,
             });
             setSalvando(false);
             if (!resultado.ok) {
               setErro(resultado.mensagem);
               return;
             }
-            setCodigo("");
             setNome("");
             setFatias("");
             onCriado();
@@ -633,23 +645,32 @@ export default function CardapioScreen(): JSX.Element {
     );
   }
 
-  const tamanhosPizza = cardapio.tamanhos.filter((t) => t.codigo !== "unico");
+  const tamanhosPizza = cardapio.tamanhos.filter((t) => t.codigo !== "unico" && t.ativo !== false);
   const categoriasPizza = cardapio.categorias.filter((c) => c.tipo !== "produto");
   const categoriasProduto = cardapio.categorias.filter((c) => c.tipo === "produto");
 
   return (
     <div className="flex h-full flex-col bg-neutral-50">
-      <PageHeader title="Cardápio e preços" onVoltar={fecharCardapio} />
+      <PageHeader title="Editar cardápio" onVoltar={fecharCardapio} />
 
       <main className="flex-1 overflow-y-auto p-6">
+        <AtalhosDaTela atalhos={[
+          { id: "precos-pizza", rotulo: "Preço da pizza" },
+          { id: "tamanhos", rotulo: "Editar tamanhos e sabores" },
+          { id: "bebidas", rotulo: "Editar bebidas e sucos" },
+          { id: "bordas", rotulo: "Editar bordas" },
+          { id: "adicionais", rotulo: "Editar adicionais" },
+          { id: "categorias", rotulo: "Criar categorias e tamanhos" },
+          { id: "taxas", rotulo: "Definir taxas de entrega" },
+        ]} />
         {erroExclusao && (
           <Banner tone="error" className="mb-4">
             {erroExclusao}
           </Banner>
         )}
 
-        <Card className="mb-8">
-          <h2 className="mb-4 text-base font-bold tracking-tight text-neutral-800">Preço da pizza meio a meio</h2>
+        <Card id="precos-pizza" tabIndex={-1} className="mb-8">
+          <h2 className="mb-4 text-base font-bold tracking-tight text-neutral-800">Definir preço da pizza meio a meio</h2>
 
           <p className="mb-2 text-sm font-semibold text-neutral-600">Política de preço</p>
           <div className="mb-5 grid gap-3 sm:grid-cols-3">
@@ -698,9 +719,10 @@ export default function CardapioScreen(): JSX.Element {
           </div>
         </Card>
 
+        <EditarTamanhos tamanhos={cardapio.tamanhos} onSalvo={recarregar}/>
         {categoriasPizza.map((categoria) => (
           <Card key={categoria.id} className="mb-8 overflow-x-auto">
-            <h2 className="mb-4 text-base font-bold tracking-tight text-neutral-800">{categoria.nome}</h2>
+            <h2 className="mb-4 text-base font-bold tracking-tight text-neutral-800"><EditarCadastroInline tipo="categoria" id={categoria.id} nome={categoria.nome} onSalvo={recarregar}/></h2>
             <table className="w-full min-w-[600px] border-collapse text-sm">
               <thead>
                 <tr className="border-b border-neutral-200 text-left text-neutral-500">
@@ -719,7 +741,8 @@ export default function CardapioScreen(): JSX.Element {
                   return (
                     <tr key={sabor.id} className="border-b border-neutral-100">
                       <td className="py-2 pr-3 font-medium text-neutral-800">
-                        {sabor.nome}
+                        <EditarCadastroInline tipo="sabor" id={sabor.id} nome={sabor.nome} descricao={sabor.descricao} onSalvo={recarregar}/>
+                        <p className="mt-1 max-w-sm text-xs font-normal text-neutral-500">{sabor.descricao}</p>
                         {!sabor.disponivelHoje && (
                           <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-700">
                             Indisponível hoje
@@ -770,17 +793,18 @@ export default function CardapioScreen(): JSX.Element {
           </Card>
         ))}
 
+        <div id="bebidas" tabIndex={-1}/>
         {categoriasProduto.map((categoria) => (
           <Card key={categoria.id} className="mb-8">
             <h2 className="mb-4 text-base font-bold tracking-tight text-neutral-800">{categoria.nome}</h2>
             <ul className="divide-y divide-neutral-100">
               {categoria.produtos.map((produto) => {
-                const preco = produto.precos[0];
+                const preco = produto.precos[0] ?? {tamanhoId:cardapio.tamanhos.find(t=>t.codigo==="unico")!.id,precoCentavos:0};
                 const chave = `produto:${produto.id}`;
                 return (
                   <li key={produto.id} className="flex items-center justify-between gap-3 py-2">
                     <span className="text-neutral-800">
-                      {produto.nome}
+                      <EditarCadastroInline tipo="produto" id={produto.id} nome={produto.nome} descricao={produto.descricao} onSalvo={recarregar}/>
                       {!produto.disponivelHoje && (
                         <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-700">
                           Indisponível hoje
@@ -823,14 +847,14 @@ export default function CardapioScreen(): JSX.Element {
           </Card>
         ))}
 
-        <Card className="mb-8">
+        <Card id="bordas" tabIndex={-1} className="mb-8">
           <h2 className="mb-4 text-base font-bold tracking-tight text-neutral-800">Bordas</h2>
           <ul className="divide-y divide-neutral-100">
             {cardapio.bordas.map((borda) => {
               const chave = `borda:${borda.id}`;
               return (
                 <li key={borda.id} className="flex items-center justify-between gap-3 py-2">
-                  <span className="text-neutral-800">{borda.nome}</span>
+                  <span className="text-neutral-800"><EditarCadastroInline tipo="borda" id={borda.id} nome={borda.nome} onSalvo={recarregar}/>{borda.precoDefinido===false&&<span className="ml-2 text-xs text-amber-700">Defina o preço para liberar a venda</span>}</span>
                   <div className="flex items-center gap-3">
                     <CampoPrecoEditavel
                       precoCentavos={borda.precoCentavos}
@@ -857,14 +881,14 @@ export default function CardapioScreen(): JSX.Element {
           <NovaBordaForm onCriado={recarregar} />
         </Card>
 
-        <Card className="mb-8">
+        <Card id="adicionais" tabIndex={-1} className="mb-8">
           <h2 className="mb-4 text-base font-bold tracking-tight text-neutral-800">Adicionais</h2>
           <ul className="divide-y divide-neutral-100">
             {cardapio.adicionais.map((adicional) => {
               const chave = `adicional:${adicional.id}`;
               return (
                 <li key={adicional.id} className="flex items-center justify-between gap-3 py-2">
-                  <span className="text-neutral-800">{adicional.nome}</span>
+                  <span className="text-neutral-800"><EditarCadastroInline tipo="adicional" id={adicional.id} nome={adicional.nome} onSalvo={recarregar}/></span>
                   <div className="flex items-center gap-3">
                     <CampoPrecoEditavel
                       precoCentavos={adicional.precoCentavos}
@@ -891,8 +915,8 @@ export default function CardapioScreen(): JSX.Element {
           <NovoAdicionalForm onCriado={recarregar} />
         </Card>
 
-        <Card className="mb-8">
-          <h2 className="mb-1 text-base font-bold tracking-tight text-neutral-800">Novas categorias e tamanhos</h2>
+        <Card id="categorias" tabIndex={-1} className="mb-8">
+          <h2 className="mb-1 text-base font-bold tracking-tight text-neutral-800">Criar categorias e tamanhos</h2>
           <p className="mb-4 text-xs text-neutral-500">
             Categoria nova entra vazia — os sabores/produtos são cadastrados dentro dela depois, nos cartões acima.
           </p>
@@ -902,8 +926,8 @@ export default function CardapioScreen(): JSX.Element {
           </div>
         </Card>
 
-        <Card>
-          <h2 className="mb-1 text-base font-bold tracking-tight text-neutral-800">Bairros e taxa de entrega</h2>
+        <Card id="taxas" tabIndex={-1}>
+          <h2 className="mb-1 text-base font-bold tracking-tight text-neutral-800">Definir taxas de entrega</h2>
           <p className="mb-4 text-xs text-neutral-500">
             Mudar a taxa aqui não afeta pedidos delivery já abertos — o valor cobrado fica congelado no
             momento em que o pedido é criado.
@@ -966,6 +990,7 @@ export default function CardapioScreen(): JSX.Element {
             </Button>
           </div>
         </Card>
+        <HistoricoPrecos atualizacao={cardapio} />
       </main>
     </div>
   );

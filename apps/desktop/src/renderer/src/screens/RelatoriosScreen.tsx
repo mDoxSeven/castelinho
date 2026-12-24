@@ -1,49 +1,18 @@
+import RelatorioDiarioPainel from "../components/RelatorioDiarioPainel";
+import { BotaoExportarCsv, paraCsv } from "../components/ExportarCsv";
+import AtalhosDaTela from "../components/AtalhosDaTela";
 import { useEffect, useState } from "react";
 import type {
-  CanalVenda,
   CelulaMapaCalor,
   EstatisticaPreparo,
-  FechamentoDoDia,
-  FormaPagamento,
-  HistoricoPreco,
-  LancamentoFuncionario,
   ProdutoAbc,
   RankingSabor,
   RelatorioOperador,
   ResumoFinanceiro,
-  TipoLancamentoFuncionario,
 } from "@castelinho/shared";
 import { formatCentavos } from "../lib/shared-runtime";
 import { useNavegacaoStore } from "../store/useNavegacaoStore";
-import { Badge, Button, Card, EmptyState, Field, PageHeader, Select, TextInput } from "../components/ui";
-
-/** Escapa um campo pro padrão CSV (aspas quando tem vírgula/aspas/quebra de linha). */
-function campoCsv(valor: string | number): string {
-  const texto = String(valor);
-  if (/[",\n]/.test(texto)) return `"${texto.replace(/"/g, '""')}"`;
-  return texto;
-}
-
-function paraCsv(cabecalhos: string[], linhas: Array<Array<string | number>>): string {
-  return [cabecalhos, ...linhas].map((linha) => linha.map(campoCsv).join(",")).join("\r\n");
-}
-
-/** Exportação em CSV (seção 5.8) — sempre com diálogo nativo "Salvar como", nunca escolhe o caminho sozinho. */
-function BotaoExportarCsv({ nomeArquivo, gerarCsv }: { nomeArquivo: string; gerarCsv: () => string }): JSX.Element {
-  const [exportando, setExportando] = useState(false);
-
-  async function exportar(): Promise<void> {
-    setExportando(true);
-    await window.castelinho.relatorios.exportarCsv(nomeArquivo, gerarCsv());
-    setExportando(false);
-  }
-
-  return (
-    <Button variant="ghost" size="sm" onClick={exportar} disabled={exportando}>
-      {exportando ? "…" : "CSV"}
-    </Button>
-  );
-}
+import { Badge, Button, Card, EmptyState, Field, PageHeader, TextInput } from "../components/ui";
 
 const CLASSE_ABC_TONE = { A: "success", B: "warning", C: "neutral" } as const;
 
@@ -59,10 +28,6 @@ function corDaCelula(contagem: number, maximo: number): string {
   return `rgb(220 38 38 / ${alpha.toFixed(2)})`;
 }
 
-function formatarDataHora(iso: string): string {
-  return new Date(iso).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
-}
-
 function hojeIso(): string {
   const agora = new Date();
   return `${agora.getFullYear()}-${String(agora.getMonth() + 1).padStart(2, "0")}-${String(agora.getDate()).padStart(2, "0")}`;
@@ -72,26 +37,6 @@ function inicioMesIso(): string {
   return `${hojeIso().slice(0, 8)}01`;
 }
 
-function centavosDoTexto(texto: string): number {
-  const valor = Number(texto.trim().replace(/\./g, "").replace(",", "."));
-  return Number.isFinite(valor) ? Math.round(valor * 100) : -1;
-}
-
-const FORMA_LABEL: Record<FormaPagamento, string> = {
-  dinheiro: "Dinheiro",
-  debito: "Débito",
-  credito: "Crédito",
-  pix: "Pix",
-  vale_refeicao: "Vale-refeição",
-  fiado: "Fiado",
-};
-
-const CANAL_LABEL: Record<CanalVenda, string> = {
-  salao: "Salão",
-  retirada: "Retirada",
-  delivery: "Delivery",
-};
-
 /**
  * Relatórios e fechamento (seção 5.8) — cada seção busca seus próprios
  * dados de forma independente, então uma seção lenta ou vazia nunca trava
@@ -100,9 +45,6 @@ const CANAL_LABEL: Record<CanalVenda, string> = {
 export default function RelatoriosScreen(): JSX.Element {
   const fecharRelatorios = useNavegacaoStore((s) => s.fecharRelatorios);
 
-  const [historicoPrecos, setHistoricoPrecos] = useState<HistoricoPreco[] | null>(null);
-  const [dataFechamento, setDataFechamento] = useState(hojeIso());
-  const [fechamento, setFechamento] = useState<FechamentoDoDia | null>(null);
   const [rankingSabores, setRankingSabores] = useState<RankingSabor[] | null>(null);
   const [curvaAbc, setCurvaAbc] = useState<ProdutoAbc[] | null>(null);
   const [mapaCalor, setMapaCalor] = useState<CelulaMapaCalor[] | null>(null);
@@ -110,21 +52,11 @@ export default function RelatoriosScreen(): JSX.Element {
   const [tempoPreparo, setTempoPreparo] = useState<EstatisticaPreparo[] | null>(null);
   const [porOperador, setPorOperador] = useState<RelatorioOperador[] | null>(null);
   const [exportandoPdf, setExportandoPdf] = useState(false);
-  const [imprimindoCupom, setImprimindoCupom] = useState(false);
-  const [mensagemCupom, setMensagemCupom] = useState<string | null>(null);
   const [dataInicioFinanceiro, setDataInicioFinanceiro] = useState(inicioMesIso());
   const [dataFimFinanceiro, setDataFimFinanceiro] = useState(hojeIso());
   const [resumoFinanceiro, setResumoFinanceiro] = useState<ResumoFinanceiro | null>(null);
-  const [lancamentosFuncionarios, setLancamentosFuncionarios] = useState<LancamentoFuncionario[] | null>(null);
-  const [funcionarioNome, setFuncionarioNome] = useState("");
-  const [tipoFuncionario, setTipoFuncionario] = useState<TipoLancamentoFuncionario>("pagamento");
-  const [valorFuncionario, setValorFuncionario] = useState("");
-  const [dataFuncionario, setDataFuncionario] = useState(hojeIso());
-  const [descricaoFuncionario, setDescricaoFuncionario] = useState("");
-  const [mensagemFinanceira, setMensagemFinanceira] = useState<string | null>(null);
 
   useEffect(() => {
-    window.castelinho.relatorios.historicoPrecos().then(setHistoricoPrecos);
     window.castelinho.relatorios.rankingSabores().then(setRankingSabores);
     window.castelinho.relatorios.curvaAbcProdutos().then(setCurvaAbc);
     window.castelinho.relatorios.mapaDeCalor().then(setMapaCalor);
@@ -132,20 +64,10 @@ export default function RelatoriosScreen(): JSX.Element {
     window.castelinho.relatorios.cancelamentosEDescontos().then(setPorOperador);
   }, []);
 
-  useEffect(() => {
-    setFechamento(null);
-    window.castelinho.relatorios.fechamentoDoDia(dataFechamento).then(setFechamento);
-  }, [dataFechamento]);
-
   function carregarFinanceiro(): void {
     setResumoFinanceiro(null);
-    setLancamentosFuncionarios(null);
-    Promise.all([
-      window.castelinho.relatorios.resumoFinanceiro(dataInicioFinanceiro, dataFimFinanceiro),
-      window.castelinho.relatorios.listarLancamentosFuncionarios(dataInicioFinanceiro, dataFimFinanceiro),
-    ]).then(([resumo, lancamentos]) => {
+    window.castelinho.relatorios.resumoFinanceiro(dataInicioFinanceiro, dataFimFinanceiro).then((resumo) => {
       setResumoFinanceiro(resumo);
-      setLancamentosFuncionarios(lancamentos);
     });
   }
 
@@ -153,55 +75,16 @@ export default function RelatoriosScreen(): JSX.Element {
     carregarFinanceiro();
   }, [dataInicioFinanceiro, dataFimFinanceiro]);
 
-  async function salvarLancamentoFuncionario(): Promise<void> {
-    const valorCentavos = centavosDoTexto(valorFuncionario);
-    if (!funcionarioNome.trim() || valorCentavos <= 0) {
-      setMensagemFinanceira("Informe funcionário e valor maior que zero.");
-      return;
-    }
-    const resultado = await window.castelinho.relatorios.registrarLancamentoFuncionario({
-      funcionarioNome,
-      tipo: tipoFuncionario,
-      valorCentavos,
-      dataCompetencia: dataFuncionario,
-      descricao: descricaoFuncionario,
-    });
-    if (!resultado.ok) {
-      setMensagemFinanceira(resultado.mensagem);
-      return;
-    }
-    setFuncionarioNome("");
-    setValorFuncionario("");
-    setDescricaoFuncionario("");
-    setMensagemFinanceira("Lançamento registrado.");
-    carregarFinanceiro();
-  }
-
-  async function removerLancamentoFuncionario(id: number): Promise<void> {
-    if (!window.confirm("Excluir este lançamento de funcionário?")) return;
-    const resultado = await window.castelinho.relatorios.excluirLancamentoFuncionario(id);
-    setMensagemFinanceira(resultado.ok ? "Lançamento excluído." : resultado.mensagem);
-    if (resultado.ok) carregarFinanceiro();
-  }
-
   async function exportarPdf(): Promise<void> {
     setExportandoPdf(true);
     await window.castelinho.relatorios.exportarPdf(`relatorios-${hojeIso()}.pdf`);
     setExportandoPdf(false);
   }
 
-  async function imprimirCupomFechamento(): Promise<void> {
-    setImprimindoCupom(true);
-    setMensagemCupom(null);
-    const resultado = await window.castelinho.relatorios.imprimirFechamentoDoDia(dataFechamento);
-    setMensagemCupom(resultado.ok ? "Cupom enviado pra impressão." : resultado.mensagem);
-    setImprimindoCupom(false);
-  }
-
   return (
     <div className="flex h-full flex-col bg-neutral-50">
       <PageHeader
-        title="Relatórios"
+        title="Ver relatórios"
         onVoltar={fecharRelatorios}
         right={
           <Button variant="ghost-dark" onClick={exportarPdf} disabled={exportandoPdf}>
@@ -211,10 +94,16 @@ export default function RelatoriosScreen(): JSX.Element {
       />
 
       <main className="flex-1 overflow-y-auto p-6">
-        <Card className="mb-8">
+        <RelatorioDiarioPainel atualizacao={null}/>
+        <AtalhosDaTela atalhos={[
+          { id: "vendas-lucro", rotulo: "Ver vendas, custos e lucro" },
+          { id: "sabores", rotulo: "Ver sabores mais vendidos" },
+          { id: "preparo", rotulo: "Ver tempo de preparo" },
+        ]} />
+        <Card id="vendas-lucro" tabIndex={-1} className="mb-8">
           <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
             <div>
-              <h2 className="text-base font-bold tracking-tight text-neutral-800">Resultado geral</h2>
+              <h2 className="text-base font-bold tracking-tight text-neutral-800">Vendas, custos e lucro</h2>
               <p className="text-xs text-neutral-500">
                 Vendas menos custo do estoque vendido e pagamentos líquidos dos funcionários.
               </p>
@@ -235,7 +124,8 @@ export default function RelatoriosScreen(): JSX.Element {
                 <div className="rounded-xl bg-neutral-50 p-3"><p className="text-xs text-neutral-500">Funcionários (líquido)</p><p className="text-lg font-bold text-red-700">{formatCentavos(resumoFinanceiro.custoFuncionariosLiquidoCentavos)}</p></div>
                 <div className="rounded-xl bg-red-50 p-3"><p className="text-xs text-red-600">Lucro líquido estimado</p><p className="text-lg font-bold text-red-800">{formatCentavos(resumoFinanceiro.lucroLiquidoCentavos)}</p></div>
                 <div className="rounded-xl bg-neutral-50 p-3"><p className="text-xs text-neutral-500">Lucro bruto</p><p className="text-lg font-bold text-neutral-800">{formatCentavos(resumoFinanceiro.lucroBrutoCentavos)}</p></div>
-                <div className="rounded-xl bg-neutral-50 p-3"><p className="text-xs text-neutral-500">Custos totais</p><p className="text-lg font-bold text-neutral-800">{formatCentavos(resumoFinanceiro.custosTotaisCentavos)}</p></div>
+                <div className="rounded-xl bg-neutral-50 p-3"><p className="text-xs text-neutral-500">Taxa do app (10%)</p><strong>{formatCentavos(-resumoFinanceiro.taxaOnlineCentavos)}</strong></div>
+              <div className="rounded-xl bg-neutral-50 p-3"><p className="text-xs text-neutral-500">Custos totais</p><p className="text-lg font-bold text-neutral-800">{formatCentavos(resumoFinanceiro.custosTotaisCentavos)}</p></div>
                 <div className="rounded-xl bg-neutral-50 p-3"><p className="text-xs text-neutral-500">Margem líquida</p><p className="text-lg font-bold text-neutral-800">{resumoFinanceiro.margemLiquidaPercentual}%</p></div>
                 <div className="rounded-xl bg-neutral-50 p-3"><p className="text-xs text-neutral-500">Lucro médio/comanda</p><p className="text-lg font-bold text-neutral-800">{formatCentavos(resumoFinanceiro.lucroMedioPorComandaCentavos)}</p></div>
               </div>
@@ -246,145 +136,14 @@ export default function RelatoriosScreen(): JSX.Element {
           )}
         </Card>
 
-        <Card className="mb-8">
-          <h2 className="mb-1 text-base font-bold tracking-tight text-neutral-800">Pagamentos e descontos de funcionários</h2>
-          <p className="mb-4 text-xs text-neutral-500">
-            Pagamento aumenta a despesa; desconto reduz o saldo líquido pago ao funcionário.
-          </p>
-          <div className="mb-4 flex flex-wrap items-end gap-2 rounded-xl bg-neutral-50 p-3">
-            <Field label="Funcionário" className="w-48"><TextInput value={funcionarioNome} onChange={(e) => setFuncionarioNome(e.target.value)} placeholder="Nome" /></Field>
-            <Field label="Tipo" className="w-36"><Select value={tipoFuncionario} onChange={(e) => setTipoFuncionario(e.target.value as TipoLancamentoFuncionario)}><option value="pagamento">Pagamento</option><option value="desconto">Desconto</option></Select></Field>
-            <Field label="Valor (R$)" className="w-32"><TextInput value={valorFuncionario} onChange={(e) => setValorFuncionario(e.target.value)} placeholder="0,00" /></Field>
-            <Field label="Data" className="w-40"><TextInput type="date" value={dataFuncionario} onChange={(e) => setDataFuncionario(e.target.value)} /></Field>
-            <Field label="Descrição" className="w-52"><TextInput value={descricaoFuncionario} onChange={(e) => setDescricaoFuncionario(e.target.value)} placeholder="Salário, adiantamento…" /></Field>
-            <Button size="sm" onClick={salvarLancamentoFuncionario}>Registrar</Button>
-          </div>
-          {mensagemFinanceira && <p className="mb-3 text-xs text-neutral-500">{mensagemFinanceira}</p>}
-          {lancamentosFuncionarios === null ? (
-            <p className="text-sm text-neutral-500">Carregando…</p>
-          ) : lancamentosFuncionarios.length === 0 ? (
-            <EmptyState>Nenhum lançamento de funcionário no período.</EmptyState>
-          ) : (
-            <div className="overflow-x-auto"><table className="w-full min-w-[680px] border-collapse text-sm">
-              <thead><tr className="border-b border-neutral-200 text-left text-neutral-500"><th className="py-2 pr-3">Data</th><th className="px-2 py-2">Funcionário</th><th className="px-2 py-2">Tipo</th><th className="px-2 py-2">Descrição</th><th className="px-2 py-2 text-right">Valor</th><th className="pl-2 py-2" /></tr></thead>
-              <tbody>{lancamentosFuncionarios.map((lancamento) => (
-                <tr key={lancamento.id} className="border-b border-neutral-100">
-                  <td className="py-2 pr-3 text-neutral-500">{new Date(`${lancamento.dataCompetencia}T12:00:00`).toLocaleDateString("pt-BR")}</td>
-                  <td className="px-2 py-2 font-medium text-neutral-800">{lancamento.funcionarioNome}</td>
-                  <td className="px-2 py-2"><Badge tone={lancamento.tipo === "pagamento" ? "warning" : "success"}>{lancamento.tipo === "pagamento" ? "Pagamento" : "Desconto"}</Badge></td>
-                  <td className="px-2 py-2 text-neutral-500">{lancamento.descricao ?? "—"}</td>
-                  <td className="px-2 py-2 text-right font-semibold">{formatCentavos(lancamento.valorCentavos)}</td>
-                  <td className="pl-2 py-2 text-right"><Button variant="ghost" size="sm" onClick={() => removerLancamentoFuncionario(lancamento.id)}>Excluir</Button></td>
-                </tr>
-              ))}</tbody>
-            </table></div>
-          )}
-        </Card>
 
-        <Card className="mb-8">
-          <div className="mb-4 flex items-center justify-between">
-            <div>
-              <h2 className="text-base font-bold tracking-tight text-neutral-800">Fechamento do dia</h2>
-              <p className="text-xs text-neutral-500">Soma os pagamentos do dia, não é por sessão de caixa.</p>
-            </div>
-            <div className="flex items-center gap-2">
-              <TextInput
-                type="date"
-                value={dataFechamento}
-                onChange={(e) => setDataFechamento(e.target.value)}
-                className="h-10 w-40"
-              />
-              {fechamento && fechamento.numeroComandas > 0 && (
-                <>
-                  <BotaoExportarCsv
-                    nomeArquivo={`fechamento-${dataFechamento}.csv`}
-                    gerarCsv={() =>
-                      paraCsv(
-                        ["Tipo", "Categoria", "Total"],
-                        [
-                          ...fechamento.totalPorForma.map((l) => [
-                            "Forma de pagamento",
-                            FORMA_LABEL[l.forma as FormaPagamento] ?? l.forma,
-                            formatCentavos(l.totalCentavos),
-                          ]),
-                          ...fechamento.totalPorCanal.map((l) => [
-                            "Canal",
-                            CANAL_LABEL[l.canal],
-                            formatCentavos(l.totalCentavos),
-                          ]),
-                        ],
-                      )
-                    }
-                  />
-                  <Button variant="ghost" size="sm" onClick={imprimirCupomFechamento} disabled={imprimindoCupom}>
-                    {imprimindoCupom ? "…" : "Imprimir cupom"}
-                  </Button>
-                </>
-              )}
-            </div>
-          </div>
 
-          {mensagemCupom && <p className="mb-3 text-xs text-neutral-500">{mensagemCupom}</p>}
 
-          {fechamento === null ? (
-            <p className="text-sm text-neutral-500">Carregando…</p>
-          ) : fechamento.numeroComandas === 0 ? (
-            <EmptyState>Nenhuma venda registrada nesse dia.</EmptyState>
-          ) : (
-            <div>
-              <div className="mb-5 grid gap-3 sm:grid-cols-3">
-                <div className="rounded-xl bg-neutral-50 p-3">
-                  <p className="text-xs text-neutral-500">Total vendido</p>
-                  <p className="text-lg font-bold text-neutral-800">
-                    {formatCentavos(fechamento.totalVendidoCentavos)}
-                  </p>
-                </div>
-                <div className="rounded-xl bg-neutral-50 p-3">
-                  <p className="text-xs text-neutral-500">Comandas</p>
-                  <p className="text-lg font-bold text-neutral-800">{fechamento.numeroComandas}</p>
-                </div>
-                <div className="rounded-xl bg-neutral-50 p-3">
-                  <p className="text-xs text-neutral-500">Ticket médio</p>
-                  <p className="text-lg font-bold text-neutral-800">
-                    {formatCentavos(fechamento.ticketMedioCentavos)}
-                  </p>
-                </div>
-              </div>
-
-              <div className="grid gap-6 sm:grid-cols-2">
-                <div>
-                  <p className="mb-2 text-sm font-semibold text-neutral-600">Por forma de pagamento</p>
-                  <ul className="divide-y divide-neutral-100">
-                    {fechamento.totalPorForma.map((linha) => (
-                      <li key={linha.forma} className="flex items-center justify-between py-1.5 text-sm">
-                        <span className="text-neutral-700">{FORMA_LABEL[linha.forma as FormaPagamento] ?? linha.forma}</span>
-                        <span className="font-semibold text-neutral-800">{formatCentavos(linha.totalCentavos)}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-                <div>
-                  <p className="mb-2 text-sm font-semibold text-neutral-600">Por canal</p>
-                  <ul className="divide-y divide-neutral-100">
-                    {fechamento.totalPorCanal.map((linha) => (
-                      <li key={linha.canal} className="flex items-center justify-between py-1.5 text-sm">
-                        <span className="text-neutral-700">
-                          {CANAL_LABEL[linha.canal]} <span className="text-neutral-400">({linha.numeroComandas})</span>
-                        </span>
-                        <span className="font-semibold text-neutral-800">{formatCentavos(linha.totalCentavos)}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              </div>
-            </div>
-          )}
-        </Card>
 
         <div className="mb-8 grid gap-6 lg:grid-cols-2">
-          <Card>
+          <Card id="sabores" tabIndex={-1}>
             <div className="mb-1 flex items-center justify-between">
-              <h2 className="text-base font-bold tracking-tight text-neutral-800">Ranking de sabores</h2>
+              <h2 className="text-base font-bold tracking-tight text-neutral-800">Sabores mais vendidos</h2>
               {rankingSabores && rankingSabores.length > 0 && (
                 <BotaoExportarCsv
                   nomeArquivo="ranking-sabores.csv"
@@ -420,7 +179,7 @@ export default function RelatoriosScreen(): JSX.Element {
 
           <Card>
             <div className="mb-1 flex items-center justify-between">
-              <h2 className="text-base font-bold tracking-tight text-neutral-800">Curva ABC de produtos</h2>
+              <h2 className="text-base font-bold tracking-tight text-neutral-800">Produtos por participação nas vendas</h2>
               {curvaAbc && curvaAbc.length > 0 && (
                 <BotaoExportarCsv
                   nomeArquivo="curva-abc-produtos.csv"
@@ -469,7 +228,7 @@ export default function RelatoriosScreen(): JSX.Element {
         <Card className="mb-8">
           <div className="mb-4 flex items-center justify-between">
             <div>
-              <h2 className="text-base font-bold tracking-tight text-neutral-800">Mapa de calor de movimento</h2>
+              <h2 className="text-base font-bold tracking-tight text-neutral-800">Horários de maior movimento</h2>
               <p className="text-xs text-neutral-500">Quantas comandas abriram em cada dia da semana × horário.</p>
             </div>
             {mapaCalor && (
@@ -517,8 +276,8 @@ export default function RelatoriosScreen(): JSX.Element {
           )}
         </Card>
 
-        <Card className="mb-8">
-          <h2 className="mb-1 text-base font-bold tracking-tight text-neutral-800">Tempo de preparo e SLA</h2>
+        <Card id="preparo" tabIndex={-1} className="mb-8">
+          <h2 className="mb-1 text-base font-bold tracking-tight text-neutral-800">Tempo de preparo e meta</h2>
           <p className="mb-4 text-xs text-neutral-500">
             "Estação" aqui é o tipo do item (pizza/produto) — a TV da cozinha ainda é fila única, sem separar
             por estação de verdade.
@@ -539,7 +298,7 @@ export default function RelatoriosScreen(): JSX.Element {
                   <div className="mt-2 flex items-center justify-between">
                     <span className="text-lg font-bold text-neutral-800">{linha.mediaMinutos} min</span>
                     <Badge tone={linha.dentroDoSlaPercentual >= 90 ? "success" : "warning"}>
-                      {linha.dentroDoSlaPercentual}% no SLA
+                      {linha.dentroDoSlaPercentual}% dentro da meta
                     </Badge>
                   </div>
                 </div>
@@ -609,64 +368,7 @@ export default function RelatoriosScreen(): JSX.Element {
           )}
         </Card>
 
-        <Card className="mb-8">
-          <div className="mb-1 flex items-center justify-between">
-            <h2 className="text-base font-bold tracking-tight text-neutral-800">Histórico de preços</h2>
-            {historicoPrecos && historicoPrecos.length > 0 && (
-              <BotaoExportarCsv
-                nomeArquivo="historico-precos.csv"
-                gerarCsv={() =>
-                  paraCsv(
-                    ["Quando", "Item", "Quem", "De", "Para"],
-                    historicoPrecos.map((l) => [
-                      formatarDataHora(l.dataIso),
-                      l.itemDescricao,
-                      l.usuarioNome,
-                      l.precoAnteriorCentavos != null ? formatCentavos(l.precoAnteriorCentavos) : "—",
-                      formatCentavos(l.precoNovoCentavos),
-                    ]),
-                  )
-                }
-              />
-            )}
-          </div>
-          <p className="mb-4 text-xs text-neutral-500">Últimas alterações de preço no cardápio, mais recente primeiro.</p>
 
-          {historicoPrecos === null ? (
-            <p className="text-sm text-neutral-500">Carregando…</p>
-          ) : historicoPrecos.length === 0 ? (
-            <EmptyState>Nenhuma alteração de preço registrada ainda.</EmptyState>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[600px] border-collapse text-sm">
-                <thead>
-                  <tr className="border-b border-neutral-200 text-left text-neutral-500">
-                    <th className="py-2 pr-3">Quando</th>
-                    <th className="px-2 py-2">Item</th>
-                    <th className="px-2 py-2">Quem</th>
-                    <th className="px-2 py-2 text-right">De</th>
-                    <th className="px-2 py-2 text-right">Para</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {historicoPrecos.map((linha, indice) => (
-                    <tr key={indice} className="border-b border-neutral-100">
-                      <td className="py-2 pr-3 text-neutral-500">{formatarDataHora(linha.dataIso)}</td>
-                      <td className="px-2 py-2 font-medium text-neutral-800">{linha.itemDescricao}</td>
-                      <td className="px-2 py-2 text-neutral-600">{linha.usuarioNome}</td>
-                      <td className="px-2 py-2 text-right text-neutral-500">
-                        {linha.precoAnteriorCentavos != null ? formatCentavos(linha.precoAnteriorCentavos) : "—"}
-                      </td>
-                      <td className="px-2 py-2 text-right font-semibold text-neutral-800">
-                        {formatCentavos(linha.precoNovoCentavos)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </Card>
       </main>
     </div>
   );

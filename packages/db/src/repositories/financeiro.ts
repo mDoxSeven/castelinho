@@ -106,8 +106,8 @@ export function resumoFinanceiro(
 ): ResumoFinanceiro {
   validarPeriodo(dataInicio, dataFim);
 
-  const pagamentos = db.prepare<[], { comanda_id: number; valor_centavos: number; created_at: string }>(
-    "SELECT comanda_id, valor_centavos, created_at FROM pagamentos",
+  const pagamentos = db.prepare<[], { comanda_id: number; forma: string; valor_centavos: number; created_at: string }>(
+    "SELECT comanda_id, forma, valor_centavos, created_at FROM pagamentos",
   ).all().filter((p) => {
     const data = dataLocalIso(new Date(p.created_at));
     return data >= dataInicio && data <= dataFim;
@@ -138,14 +138,17 @@ export function resumoFinanceiro(
     .filter((l) => l.tipo === "desconto")
     .reduce((soma, l) => soma + l.valorCentavos, 0);
   const custoFuncionariosLiquidoCentavos = pagamentosFuncionariosCentavos - descontosFuncionariosCentavos;
-  const custosTotaisCentavos = custoMercadoriasVendidasCentavos + custoFuncionariosLiquidoCentavos;
+  const taxaOnlineCentavos = pagamentos
+    .filter((pagamento) => pagamento.forma === "online")
+    .reduce((soma, pagamento) => soma + Math.round(pagamento.valor_centavos / 10), 0);
+  const custosTotaisCentavos = custoMercadoriasVendidasCentavos + custoFuncionariosLiquidoCentavos + taxaOnlineCentavos;
   const lucroBrutoCentavos = vendasCentavos - custoMercadoriasVendidasCentavos;
   const lucroLiquidoCentavos = vendasCentavos - custosTotaisCentavos;
 
   return {
     dataInicio, dataFim, vendasCentavos, custoMercadoriasVendidasCentavos,
     pagamentosFuncionariosCentavos, descontosFuncionariosCentavos, custoFuncionariosLiquidoCentavos,
-    custosTotaisCentavos, lucroBrutoCentavos, lucroLiquidoCentavos,
+    taxaOnlineCentavos, custosTotaisCentavos, lucroBrutoCentavos, lucroLiquidoCentavos,
     margemBrutaPercentual: vendasCentavos > 0 ? Math.round((lucroBrutoCentavos / vendasCentavos) * 10_000) / 100 : 0,
     margemLiquidaPercentual: vendasCentavos > 0 ? Math.round((lucroLiquidoCentavos / vendasCentavos) * 10_000) / 100 : 0,
     comandas,

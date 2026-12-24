@@ -1,5 +1,6 @@
 import type Database from "better-sqlite3";
-import { verifyPin, type PerfilCodigo, type Usuario } from "@castelinho/shared";
+import { hashPin, verifyPin, pinDeDemonstracao, type NovoOperadorInput, type PerfilCodigo, type Usuario } from "@castelinho/shared";
+import { registrarAuditoria } from "./eventos";
 
 interface UsuarioRow {
   id: number;
@@ -60,4 +61,45 @@ export function buscarUsuarioPorId(db: Database.Database, id: number): Usuario |
     )
     .get(id);
   return row ? toUsuario(row) : null;
+}
+
+export function alterarPinUsuario(db: Database.Database, usuario: Usuario, novoPin: string): void {
+  const { hash, salt } = gerarPinUnico(db, novoPin);
+  db.prepare("UPDATE usuarios SET pin_hash = ?, pin_salt = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?")
+    .run(hash, salt, usuario.id);
+}
+
+function gerarPinUnico(db: Database.Database, novoPin: string): ReturnType<typeof hashPin> {
+  if (!/^\d{6}$/.test(novoPin) || pinDeDemonstracao(novoPin)) {
+    throw new Error("Escolha um PIN pessoal de seis dígitos.");
+  }
+  const pins = db.prepare<[], Pick<UsuarioRow, "pin_hash" | "pin_salt">>(
+    "SELECT pin_hash, pin_salt FROM usuarios WHERE deleted_at IS NULL",
+  ).all();
+  if (pins.some((row) => verifyPin(novoPin, { hash: row.pin_hash, salt: row.pin_salt }))) {
+    throw new Error("Este PIN já está em uso.");
+  }
+  return hashPin(novoPin);
+}
+
+export function listarUsuarios(db: Database.Database): Usuario[] {
+  return db.prepare<[], UsuarioRow>(`SELECT u.*, p.codigo AS perfil_codigo
+    FROM usuarios u JOIN perfis p ON p.id = u.perfil_id
+    WHERE u.deleted_at IS NULL ORDER BY u.ativo DESC, u.nome`).all().map(toUsuario);
+}
+
+export function criarUsuario(db: Database.Database, input: NovoOperadorInput, administradorId: number): void {
+  const { hash, salt } = gerarPinUnico(db, input.pin);
+  db.transaction(() => {
+    const resultado = db.prepare(`INSERT INTO usuarios (nome, perfil_id, pin_hash, pin_salt)
+      VALUES (?, (SELECT id FROM perfis WHERE codigo = ?), ?, ?)`).run(input.nome, input.perfil, hash, salt);
+    registrarAuditoria(db, {
+      usuarioId: administradorId, acao: "criar_usuario", entidade: "usuario", entidadeId: Number(resultado.lastInsertRowid),
+    });
+  })();
+}
+
+export function definirUsuarioAtivo(db: Database.Database, id: number, ativo: boolean): void {
+  db.prepare("UPDATE usuarios SET ativo = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?")
+    .run(Number(ativo), id);
 }

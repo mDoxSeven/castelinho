@@ -1,3 +1,6 @@
+import ConfigurarImpressoras from "../components/ConfigurarImpressoras";
+import EmailRelatoriosConfig from "../components/EmailRelatoriosConfig";
+import AtalhosDaTela from "../components/AtalhosDaTela";
 import { useEffect, useState } from "react";
 import type {
   BackupInfo,
@@ -25,26 +28,6 @@ function formatarTamanho(bytes: number): string {
   return `${(kb / 1024).toFixed(1)} MB`;
 }
 
-const DESTINOS: Array<{ destino: DestinoImpressora; nome: string; ajuda: string }> = [
-  { destino: "cozinha", nome: "Cozinha", ajuda: "Via de preparo — sem preço, letra grande." },
-  { destino: "caixa", nome: "Caixa / Cliente", ajuda: "Conta com itens e total." },
-  { destino: "entrega", nome: "Entregador", ajuda: "Endereço, telefone e valor a receber." },
-];
-
-interface FormularioImpressora {
-  tipoConexao: TipoConexaoImpressora;
-  host: string;
-  porta: string;
-  caminhoSerial: string;
-}
-
-const FORMULARIO_VAZIO: FormularioImpressora = {
-  tipoConexao: "rede",
-  host: "",
-  porta: "9100",
-  caminhoSerial: "",
-};
-
 const STATUS_LABEL: Record<FilaImpressaoJob["status"], string> = {
   pendente: "Pendente",
   enviando: "Enviando…",
@@ -54,22 +37,8 @@ const STATUS_LABEL: Record<FilaImpressaoJob["status"], string> = {
 
 export default function ConfiguracoesScreen(): JSX.Element {
   const fecharConfiguracoes = useNavegacaoStore((s) => s.fecharConfiguracoes);
-  const [impressoras, setImpressoras] = useState<Impressora[]>([]);
-  const [formulario, setFormulario] = useState<Record<DestinoImpressora, FormularioImpressora>>({
-    cozinha: { ...FORMULARIO_VAZIO },
-    bar: { ...FORMULARIO_VAZIO },
-    caixa: { ...FORMULARIO_VAZIO },
-    entrega: { ...FORMULARIO_VAZIO },
-  });
-  const [portasSeriais, setPortasSeriais] = useState<PortaSerialEncontrada[]>([]);
-  const [buscandoPortas, setBuscandoPortas] = useState(false);
-  const [salvando, setSalvando] = useState<DestinoImpressora | null>(null);
   const [fila, setFila] = useState<FilaImpressaoJob[]>([]);
   const [reimprimindoId, setReimprimindoId] = useState<number | null>(null);
-  const [escaneando, setEscaneando] = useState(false);
-  const [jaEscaneou, setJaEscaneou] = useState(false);
-  const [encontradas, setEncontradas] = useState<ImpressoraEncontrada[]>([]);
-  const [atribuindo, setAtribuindo] = useState<string | null>(null);
   const [pix, setPix] = useState<ConfiguracaoPix>(PIX_VAZIO);
   const [salvandoPix, setSalvandoPix] = useState(false);
   const [mensagemPix, setMensagemPix] = useState<string | null>(null);
@@ -92,32 +61,6 @@ export default function ConfiguracoesScreen(): JSX.Element {
   } | null>(null);
   const [combos, setCombos] = useState<SugestaoCombo[]>([]);
   const [previsaoDemanda, setPrevisaoDemanda] = useState<PrevisaoSaborDemanda[]>([]);
-
-  function carregarImpressoras(): void {
-    window.castelinho.impressoras.listar().then((lista) => {
-      setImpressoras(lista);
-      setFormulario((atual) => {
-        const novo = { ...atual };
-        for (const impressora of lista) {
-          novo[impressora.destino] = {
-            tipoConexao: impressora.tipoConexao,
-            host: impressora.host ?? "",
-            porta: impressora.porta != null ? String(impressora.porta) : "9100",
-            caminhoSerial: impressora.caminhoSerial ?? "",
-          };
-        }
-        return novo;
-      });
-    });
-  }
-
-  function buscarPortasSeriais(): void {
-    setBuscandoPortas(true);
-    window.castelinho.impressoras.listarPortasSeriais().then((lista) => {
-      setPortasSeriais(lista);
-      setBuscandoPortas(false);
-    });
-  }
 
   function carregarFila(): void {
     window.castelinho.impressao.listarFila().then(setFila);
@@ -147,12 +90,12 @@ export default function ConfiguracoesScreen(): JSX.Element {
   }
 
   useEffect(() => {
-    carregarImpressoras();
+
     carregarFila();
     carregarBackups();
     window.castelinho.backup.buscarPastaSecundaria().then(setPastaSecundaria);
     window.castelinho.configuracoes.autostartStatus().then(setAutostart);
-    buscarPortasSeriais();
+
     window.castelinho.configuracoes.buscarPix().then(setPix);
     window.castelinho.mesas.listar().then(setMesas);
     window.castelinho.combos.sugerir().then(setCombos);
@@ -225,251 +168,31 @@ export default function ConfiguracoesScreen(): JSX.Element {
     }
   }
 
-  async function salvar(destino: DestinoImpressora, nome: string): Promise<void> {
-    const dados = formulario[destino];
-
-    if (dados.tipoConexao === "serial") {
-      if (!dados.caminhoSerial.trim()) return;
-      setSalvando(destino);
-      await window.castelinho.impressoras.salvar({
-        destino,
-        nome,
-        tipoConexao: "serial",
-        caminhoSerial: dados.caminhoSerial.trim(),
-      });
-      setSalvando(null);
-      carregarImpressoras();
-      return;
-    }
-
-    const porta = Number(dados.porta);
-    if (!dados.host.trim() || !Number.isInteger(porta) || porta <= 0) {
-      return;
-    }
-    setSalvando(destino);
-    await window.castelinho.impressoras.salvar({
-      destino,
-      nome,
-      tipoConexao: "rede",
-      host: dados.host.trim(),
-      porta,
-    });
-    setSalvando(null);
-    carregarImpressoras();
-  }
-
   async function reimprimir(jobId: number): Promise<void> {
     setReimprimindoId(jobId);
     await window.castelinho.impressao.reimprimir(jobId);
     setReimprimindoId(null);
     carregarFila();
   }
-
-  async function escanearRede(): Promise<void> {
-    setEscaneando(true);
-    setEncontradas([]);
-    const achadas = await window.castelinho.impressoras.escanearRede();
-    setEncontradas(achadas);
-    setEscaneando(false);
-    setJaEscaneou(true);
-  }
-
-  async function usarImpressoraEncontrada(host: string, destino: DestinoImpressora, nome: string): Promise<void> {
-    setAtribuindo(`${host}-${destino}`);
-    await window.castelinho.impressoras.salvar({ destino, nome, tipoConexao: "rede", host, porta: 9100 });
-    setAtribuindo(null);
-    carregarImpressoras();
-  }
-
-  const impressorasPorDestino = new Map(impressoras.map((i) => [i.destino, i]));
   const jobsComProblema = fila.filter((job) => job.status === "falhou");
 
   return (
     <div className="flex h-full flex-col bg-neutral-50">
-      <PageHeader title="Configurações" onVoltar={fecharConfiguracoes} />
+      <PageHeader title="Configurar PDV" onVoltar={fecharConfiguracoes} />
 
       <main className="flex-1 overflow-y-auto p-6">
-        <section className="mb-8">
-          <div className="mb-3 flex items-center justify-between">
-            <h2 className="text-lg font-bold tracking-tight text-neutral-800">
-              Impressoras (rede, Bluetooth e serial)
-            </h2>
-            <Button variant="link" size="sm" onClick={buscarPortasSeriais} disabled={buscandoPortas}>
-              {buscandoPortas ? "Atualizando portas…" : "Atualizar portas COM"}
-            </Button>
-          </div>
+        <AtalhosDaTela atalhos={[
+          { id: "impressoras", rotulo: "Configurar impressoras" },
+          { id: "qr-mesas", rotulo: "Imprimir QR das mesas" },
+          { id: "pix", rotulo: "Configurar Pix" },
+          { id: "email-relatorios", rotulo: "E-mail dos relatórios" },
+          { id: "backup", rotulo: "Fazer ou restaurar backup" },
+          { id: "sistema", rotulo: "Configurar inicialização" },
+        ]} />
+        <ConfigurarImpressoras onMudanca={carregarFila}/>
 
-          <Card className="mb-4">
-            <div className="flex items-center justify-between gap-4">
-              <div>
-                <p className="font-semibold text-neutral-800">Buscar impressoras na rede</p>
-                <p className="text-xs text-neutral-500">
-                  Varre a sub-rede da sua Wi-Fi/Ethernet procurando algo respondendo na porta 9100.
-                  Pode levar alguns segundos.
-                </p>
-              </div>
-              <Button onClick={escanearRede} disabled={escaneando} className="shrink-0">
-                {escaneando ? "Procurando…" : "Procurar na rede"}
-              </Button>
-            </div>
-
-            {jaEscaneou && !escaneando && (
-              <div className="mt-3">
-                {encontradas.length === 0 ? (
-                  <p className="text-sm text-neutral-500">
-                    Nada encontrado. Confira se a impressora está ligada e na mesma rede, ou configure o IP na mão abaixo.
-                  </p>
-                ) : (
-                  <ul className="space-y-2">
-                    {encontradas.map((encontrada) => (
-                      <li
-                        key={encontrada.host}
-                        className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-neutral-50 px-3 py-2"
-                      >
-                        <span className="font-mono text-sm text-neutral-700">{encontrada.host}</span>
-                        <div className="flex gap-2">
-                          {DESTINOS.map(({ destino, nome }) => (
-                            <Button
-                              key={destino}
-                              variant="secondary"
-                              size="sm"
-                              onClick={() => usarImpressoraEncontrada(encontrada.host, destino, nome)}
-                              disabled={atribuindo != null}
-                            >
-                              {atribuindo === `${encontrada.host}-${destino}` ? "…" : `Usar em ${nome}`}
-                            </Button>
-                          ))}
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            )}
-          </Card>
-
-          <p className="mb-2 text-sm text-neutral-500">Ou configure manualmente — por rede, ou por Bluetooth/serial:</p>
-          <div className="grid gap-4 sm:grid-cols-3">
-            {DESTINOS.map(({ destino, nome, ajuda }) => {
-              const configurada = impressorasPorDestino.get(destino);
-              const dados = formulario[destino];
-              return (
-                <Card key={destino} data-testid={`impressora-card-${destino}`}>
-                  <p className="font-semibold text-neutral-800">{nome}</p>
-                  <p className="mb-3 text-xs text-neutral-500">{ajuda}</p>
-
-                  <div className="mb-3 flex gap-2">
-                    <Button
-                      variant={dados.tipoConexao === "rede" ? "primary" : "ghost"}
-                      size="sm"
-                      className="flex-1"
-                      onClick={() =>
-                        setFormulario((atual) => ({
-                          ...atual,
-                          [destino]: { ...atual[destino], tipoConexao: "rede" },
-                        }))
-                      }
-                    >
-                      Rede
-                    </Button>
-                    <Button
-                      variant={dados.tipoConexao === "serial" ? "primary" : "ghost"}
-                      size="sm"
-                      className="flex-1"
-                      onClick={() =>
-                        setFormulario((atual) => ({
-                          ...atual,
-                          [destino]: { ...atual[destino], tipoConexao: "serial" },
-                        }))
-                      }
-                    >
-                      Bluetooth / serial
-                    </Button>
-                  </div>
-
-                  {dados.tipoConexao === "rede" ? (
-                    <>
-                      <Field label="IP da impressora" className="mb-2">
-                        <TextInput
-                          value={dados.host}
-                          onChange={(e) =>
-                            setFormulario((atual) => ({
-                              ...atual,
-                              [destino]: { ...atual[destino], host: e.target.value },
-                            }))
-                          }
-                          placeholder="192.168.0.50"
-                        />
-                      </Field>
-                      <Field label="Porta" className="mb-3">
-                        <TextInput
-                          value={dados.porta}
-                          onChange={(e) =>
-                            setFormulario((atual) => ({
-                              ...atual,
-                              [destino]: { ...atual[destino], porta: e.target.value },
-                            }))
-                          }
-                        />
-                      </Field>
-                    </>
-                  ) : (
-                    <>
-                      <p className="mb-2 text-xs text-neutral-500">
-                        Pareie a impressora no Bluetooth do Windows primeiro — ela aparece aqui como uma porta
-                        COM.
-                      </p>
-                      <Field label="Porta COM" className="mb-3">
-                        <Select
-                          value={portasSeriais.some((p) => p.caminho === dados.caminhoSerial) ? dados.caminhoSerial : ""}
-                          onChange={(e) =>
-                            setFormulario((atual) => ({
-                              ...atual,
-                              [destino]: { ...atual[destino], caminhoSerial: e.target.value },
-                            }))
-                          }
-                        >
-                          <option value="">
-                            {portasSeriais.length === 0 ? "Nenhuma porta encontrada" : "Selecione…"}
-                          </option>
-                          {portasSeriais.map((porta) => (
-                            <option key={porta.caminho} value={porta.caminho}>
-                              {porta.caminho}
-                              {porta.fabricante ? ` — ${porta.fabricante}` : ""}
-                            </option>
-                          ))}
-                        </Select>
-                      </Field>
-                      <TextInput
-                        value={dados.caminhoSerial}
-                        onChange={(e) =>
-                          setFormulario((atual) => ({
-                            ...atual,
-                            [destino]: { ...atual[destino], caminhoSerial: e.target.value },
-                          }))
-                        }
-                        placeholder="Ou digite a porta, ex.: COM5"
-                        className="mb-3"
-                      />
-                    </>
-                  )}
-
-                  <Button
-                    variant="secondary"
-                    className="w-full"
-                    onClick={() => salvar(destino, nome)}
-                    disabled={salvando != null}
-                  >
-                    {salvando === destino ? "Salvando…" : configurada ? "Atualizar" : "Salvar"}
-                  </Button>
-                </Card>
-              );
-            })}
-          </div>
-        </section>
-
-        <Card className="mb-8 max-w-xl">
-          <h2 className="mb-1 text-base font-bold tracking-tight text-neutral-800">QR das mesas</h2>
+        <Card id="qr-mesas" tabIndex={-1} className="mb-8 max-w-xl">
+          <h2 className="mb-1 text-base font-bold tracking-tight text-neutral-800">Imprimir QR das mesas</h2>
           <p className="mb-4 text-xs text-neutral-500">
             Imprime uma ficha com QR code pra colar na mesa — o cliente aponta a câmera do celular, vê o
             cardápio e pode chamar o garçom, sem instalar nada.
@@ -510,8 +233,8 @@ export default function ConfiguracoesScreen(): JSX.Element {
           )}
         </Card>
 
-        <Card className="mb-8 max-w-xl">
-          <h2 className="mb-1 text-base font-bold tracking-tight text-neutral-800">Pix (recebimento)</h2>
+        <Card id="pix" tabIndex={-1} className="mb-8 max-w-xl">
+          <h2 className="mb-1 text-base font-bold tracking-tight text-neutral-800">Configurar recebimento por Pix</h2>
           <p className="mb-4 text-xs text-neutral-500">
             Preenchendo a chave, os recibos de fechamento passam a sair com QR code de pagamento (seção 6.6).
             Deixe a chave em branco pra desligar o QR code.
@@ -547,8 +270,10 @@ export default function ConfiguracoesScreen(): JSX.Element {
           </div>
         </Card>
 
-        <Card className="mb-8 max-w-xl">
-          <h2 className="mb-1 text-base font-bold tracking-tight text-neutral-800">Backup do banco de dados</h2>
+        <EmailRelatoriosConfig />
+
+        <Card id="backup" tabIndex={-1} className="mb-8 max-w-xl">
+          <h2 className="mb-1 text-base font-bold tracking-tight text-neutral-800">Fazer ou restaurar backup</h2>
           <p className="mb-4 text-xs text-neutral-500">
             Um backup é feito sozinho ao abrir o app, a cada 30 minutos e no fechamento do caixa (os últimos 14
             dias ficam guardados). Também dá pra forçar um agora ou restaurar um backup antigo se algo der errado.
@@ -639,7 +364,7 @@ export default function ConfiguracoesScreen(): JSX.Element {
           )}
         </Card>
 
-        <Card className="mb-8 max-w-xl">
+        <Card id="sistema" tabIndex={-1} className="mb-8 max-w-xl">
           <h2 className="mb-1 text-base font-bold tracking-tight text-neutral-800">Sistema</h2>
           <p className="mb-4 text-xs text-neutral-500">
             Deixa o Castelinho PDV pronto assim que o computador liga, sem precisar abrir na mão.

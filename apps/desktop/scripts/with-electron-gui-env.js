@@ -7,15 +7,20 @@
  * abre janela nenhuma (roda como um processo Node comum).
  */
 const { spawnSync } = require("node:child_process");
+const { dirname, join } = require("node:path");
 
 const env = { ...process.env };
 delete env.ELECTRON_RUN_AS_NODE;
 
 const [command, ...args] = process.argv.slice(2);
-const result = spawnSync(command, args, {
+const pacote = { "electron-vite": "electron-vite", playwright: "@playwright/test" }[command];
+if (!pacote) throw new Error(`Comando desconhecido: ${command}`);
+const manifesto = require.resolve(`${pacote}/package.json`);
+const cli = join(dirname(manifesto), require(manifesto).bin[command]);
+const result = spawnSync(process.execPath, [cli, ...args], {
   stdio: "inherit",
   env,
-  shell: process.platform === "win32",
 });
 
+if (result.error) throw result.error;
 process.exit(result.status ?? 1);

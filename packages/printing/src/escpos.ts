@@ -12,14 +12,17 @@ export type Alinhamento = "esquerda" | "centro" | "direita";
  * (docs/HARDWARE.md, Fase 10).
  */
 export class EscPosBuilder {
+  private emNegrito = false;
   private partes: Buffer[] = [Buffer.from([ESC, 0x40])];
 
   texto(linha: string): this {
+    if (!this.emNegrito) this.negrito(true);
     this.partes.push(Buffer.from(`${linha}\n`, "latin1"));
     return this;
   }
 
   negrito(ligado: boolean): this {
+    this.emNegrito = ligado;
     this.partes.push(Buffer.from([ESC, 0x45, ligado ? 1 : 0]));
     return this;
   }
@@ -41,6 +44,20 @@ export class EscPosBuilder {
 
   pular(linhas = 1): this {
     this.partes.push(Buffer.from("\n".repeat(linhas), "latin1"));
+    return this;
+  }
+
+  /** Imagem monocromática em uma linha própria, no tamanho original (GS v 0). */
+  imagemRaster(larguraEmBytes: number, altura: number, pontos: Buffer): this {
+    if (!Number.isInteger(larguraEmBytes) || larguraEmBytes < 1 || larguraEmBytes > 0xffff ||
+        !Number.isInteger(altura) || altura < 1 || altura > 0xffff ||
+        pontos.length !== larguraEmBytes * altura) {
+      throw new Error("Dimensões inválidas para a imagem de impressão.");
+    }
+    const comando = Buffer.from([GS, 0x76, 0x30, 0, 0, 0, 0, 0]);
+    comando.writeUInt16LE(larguraEmBytes, 4);
+    comando.writeUInt16LE(altura, 6);
+    this.partes.push(comando, pontos);
     return this;
   }
 

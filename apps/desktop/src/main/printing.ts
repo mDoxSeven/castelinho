@@ -1,4 +1,5 @@
 import {
+  buscarClientePorId,
   buscarComandaComItens,
   buscarConfiguracaoPix,
   buscarImpressoraPorDestino,
@@ -7,14 +8,17 @@ import {
   calcularResumoVendasCaixa,
   enfileirarImpressao,
   fixarIpFicha,
+  fecharComanda,
   lerConfiguracaoOuPadrao,
   lerIpFicha,
   listarJobsParaRetry,
   listarMovimentosCaixa,
+  listarPagamentosPorComanda,
+  listarEnderecosDoCliente,
   marcarEnviando,
   marcarFalhou,
   marcarImpresso,
-  relatorioFechamentoDoDia,
+  relatorioDiario,
   type SqliteDatabase,
 } from "@castelinho/db";
 import {
@@ -30,14 +34,20 @@ import {
   montarViaCozinha,
   montarViaEntregador,
   type DadosEntrega,
+  type DadosClienteImpressao,
 } from "@castelinho/printing";
 import type {
   CaixaSessao,
+  ComandaComItens,
   DestinoImpressora,
   FechamentoComandaResultado,
+  FecharComandaInput,
   ImprimirResultado,
   TipoImpressao,
 } from "@castelinho/shared";
+import { assinarMesa } from "./mesaQr";
+import { enviarParaImpressoraWindows } from "./impressoraWindows";
+import { EscPosBuilder } from "@castelinho/printing";
 
 const RETRY_INTERVALO_MS = 30_000;
 const MAX_TENTATIVAS = 3;
@@ -58,15 +68,17 @@ async function enviarJob(db: SqliteDatabase, jobId: number): Promise<boolean> {
       marcarFalhou(db, jobId, "Impressora sem porta serial/Bluetooth configurada.");
       return false;
     }
-  } else if (job.impressoraHost == null || job.impressoraPorta == null) {
+  } else if (job.impressoraTipoConexao !== "windows" && (job.impressoraHost == null || job.impressoraPorta == null)) {
     marcarFalhou(db, jobId, "Impressora sem host/porta configurados.");
     return false;
   }
 
   marcarEnviando(db, jobId);
   const resultado =
-    job.impressoraTipoConexao === "serial"
-      ? await enviarParaImpressoraSerial(job.impressoraCaminhoSerial!, job.conteudo)
+    job.impressoraTipoConexao === "windows"
+      ? await enviarParaImpressoraWindows(job.impressoraNomeWindows ?? "", job.conteudo, job.impressoraPapelMm)
+      : job.impressoraTipoConexao === "serial"
+      ? await enviarParaImpressoraSerial(job.impressoraCaminhoSerial!, job.conteudo, 5000, job.impressoraBaudRate)
       : await enviarParaImpressoraRede(job.impressoraHost!, job.impressoraPorta!, job.conteudo);
   if (resultado.ok) {
     marcarImpresso(db, jobId);
@@ -83,7 +95,7 @@ async function imprimir(
   comandaId: number | null,
   conteudo: Buffer,
 ): Promise<ImprimirResultado> {
-  const impressora = buscarImpressoraPorDestino(db, destino);
+  const impressora = buscarImpressoraPorDestino(db, destino) ?? (destino === "cozinha" ? buscarImpressoraPorDestino(db, "caixa") : null);
   if (!impressora) {
     throw new Error(
       `Nenhuma impressora configurada para "${destino}". Configure em Configurações → Impressoras.`,
@@ -98,13 +110,75 @@ async function imprimir(
   }
   return {
     impresso: false,
-    mensagem: `A impressora "${impressora.nome}" não respondeu agora. O pedido ficou na fila e será reimpresso automaticamente.`,
+    mensagem: impressora.tipoConexao === "windows"
+      ? "O Windows não confirmou o envio. Confira a fila de impressão do Windows antes de solicitar outra via."
+      : `A impressora "${impressora.nome}" não respondeu agora. O pedido ficou na fila e será reimpresso automaticamente.`,
   };
 }
 
-export function imprimirCozinha(db: SqliteDatabase, comandaId: number): Promise<ImprimirResultado> {
-  const comanda = buscarComandaComItens(db, comandaId);
-  return imprimir(db, "cozinha", "cozinha", comandaId, montarViaCozinha(comanda));
+export function imprimirTeste(db: SqliteDatabase, destino: DestinoImpressora): Promise<ImprimirResultado> {
+  const cupom = new EscPosBuilder().alinhar("centro").negrito(true).texto("CASTELINHO PDV").negrito(false)
+    .texto("TESTE DE IMPRESSAO").texto(new Date().toLocaleString("pt-BR")).linhaSeparadora()
+    .texto("Acentos: pão, café, açúcar, ação").texto("Se esta via saiu legivel,").texto("a conexao esta funcionando.")
+    .pular(3).cortar().build();
+  return imprimir(db,destino,"conta",null,cupom);
+}
+
+function dadosPagamentoCozinha(db: SqliteDatabase, comanda: ComandaComItens): DadosClienteImpressao {
+  const pix = buscarConfiguracaoPix(db);
+  const pagamentos = listarPagamentosPorComanda(db, comanda.id);
+  const valorPix = pagamentos.length
+    ? pagamentos.filter(p => p.forma === "pix").reduce((soma,p) => soma + p.valorCentavos,0)
+    : comanda.pagamentoPrevisto === "pix" ? comanda.totalCentavos : 0;
+  const formaPagamento = pagamentos.length === 1 ? pagamentos[0]!.forma : comanda.pagamentoPrevisto ?? undefined;
+  return {
+    ...dadosClienteDelivery(db, comanda),
+    ...comanda.dadosEntregaNota,
+    totalPedidoCentavos: comanda.totalCentavos,
+    valorAReceberCentavos: comanda.status === "fechada" || formaPagamento === "online" ? 0 : comanda.totalCentavos + (formaPagamento === "credito" ? Math.round(comanda.totalCentavos * 0.05) : 0),
+    formaPagamento,
+    pagamentos,
+    pixBRCode: valorPix > 0 && pix.chave.trim()
+      ? montarPixBRCode({chave: pix.chave, nomeRecebedor: pix.nomeRecebedor, cidade: pix.cidade, valorCentavos: valorPix}) : null,
+  };
+}
+
+export function confirmarDadosEntrega(db: SqliteDatabase, comandaId: number, dados?: import("@castelinho/shared").DadosEntregaInput): ComandaComItens {
+  let comanda = buscarComandaComItens(db, comandaId);
+  if (comanda.tipo === "retirada" && dados) {
+    db.prepare("UPDATE comandas SET nota_entrega_json=? WHERE id=? AND deleted_at IS NULL")
+      .run(JSON.stringify({enderecoOuObservacao: "", valorAReceberCentavos: comanda.totalCentavos,
+        telefoneCliente: dados.telefoneCliente?.trim() || ""}), comandaId);
+    return buscarComandaComItens(db, comandaId);
+  }
+  if (comanda.tipo === "delivery" && dados) {
+    const taxa = dados.taxaEntregaCentavos ?? comanda.taxaEntregaCentavos ?? 0;
+    if (!Number.isSafeInteger(taxa) || taxa < 0) throw new Error("Informe uma taxa de entrega valida.");
+    if (comanda.status === "fechada" && taxa !== (comanda.taxaEntregaCentavos ?? 0))
+      throw new Error("A taxa de um pedido pago nao pode ser alterada.");
+    comanda = {...comanda, taxaEntregaCentavos: taxa,
+      totalCentavos: comanda.totalCentavos - (comanda.taxaEntregaCentavos ?? 0) + taxa};
+    if (!dados.enderecoOuObservacao?.trim()) throw new Error("Informe o endereco de entrega.");
+    if (!dados.formaPagamento || !["dinheiro","debito","credito","pix","online","fiado"].includes(dados.formaPagamento)) throw new Error("Confirme a forma de pagamento.");
+    if (dados.formaPagamento === "dinheiro" && dados.trocoParaCentavos != null &&
+        (!Number.isSafeInteger(dados.trocoParaCentavos) || dados.trocoParaCentavos < comanda.totalCentavos))
+      throw new Error("O valor recebido deve cobrir o total do pedido.");
+    if (dados.formaPagamento === "pix" && comanda.status !== "fechada" && !buscarConfiguracaoPix(db).chave.trim())
+      throw new Error("Cadastre a chave Pix nas configuracoes antes de imprimir.");
+    const nota = {...dados, valorAReceberCentavos: comanda.totalCentavos,
+      trocoParaCentavos: dados.formaPagamento === "dinheiro" ? dados.trocoParaCentavos : undefined};
+    db.transaction(() => {
+      db.prepare("UPDATE comandas SET nota_entrega_json=?, taxa_entrega_centavos=?, pagamento_previsto=CASE WHEN status='aberta' THEN ? ELSE pagamento_previsto END WHERE id=? AND deleted_at IS NULL")
+        .run(JSON.stringify(nota), taxa, dados.formaPagamento, comandaId);
+    })();
+    comanda = buscarComandaComItens(db, comandaId);
+  }
+  return comanda;
+}
+
+export function imprimirCozinha(db: SqliteDatabase, comandaId: number, dados?: import("@castelinho/shared").DadosEntregaInput): Promise<ImprimirResultado> {
+  const comanda = confirmarDadosEntrega(db, comandaId, dados);
+  return imprimir(db, "cozinha", "cozinha", comandaId, montarViaCozinha(comanda, undefined, dadosPagamentoCozinha(db, comanda)));
 }
 
 /** Imprime apenas os itens recém-lançados, evitando repetir toda a comanda a cada rodada do garçom. */
@@ -117,12 +191,28 @@ export function imprimirItensCozinha(
   const ids = new Set(itemIds);
   const somenteNovos = { ...comanda, itens: comanda.itens.filter((item) => ids.has(item.id)) };
   if (somenteNovos.itens.length === 0) throw new Error("Nenhum item novo para imprimir.");
-  return imprimir(db, "cozinha", "cozinha", comandaId, montarViaCozinha(somenteNovos));
+  return imprimir(db, "cozinha", "cozinha", comandaId, montarViaCozinha(somenteNovos, undefined, dadosPagamentoCozinha(db, comanda)));
 }
 
 export function imprimirConta(db: SqliteDatabase, comandaId: number): Promise<ImprimirResultado> {
   const comanda = buscarComandaComItens(db, comandaId);
-  return imprimir(db, "caixa", "conta", comandaId, montarViaCliente(comanda));
+  return imprimir(db, "caixa", "conta", comandaId, montarViaCliente(comanda, undefined, dadosClienteDelivery(db, comanda)));
+}
+
+/** Usa o endereço escolhido neste pedido, nunca outro endereço do cadastro. */
+function dadosClienteDelivery(db: SqliteDatabase, comanda: ComandaComItens): DadosClienteImpressao | undefined {
+  if (comanda.tipo !== "delivery" && comanda.tipo !== "retirada") return undefined;
+  const cliente = comanda.clienteId == null ? null : buscarClientePorId(db, comanda.clienteId);
+  const endereco = comanda.clienteId == null ? undefined : listarEnderecosDoCliente(db, comanda.clienteId).find((item) => item.id === comanda.enderecoId);
+  return {
+    nomeCliente: cliente?.nome,
+    telefoneCliente: cliente?.telefone,
+    enderecoOuObservacao: endereco?.endereco,
+    bairro: endereco?.bairroNome ?? undefined,
+    complemento: endereco?.complemento ?? undefined,
+    referencia: endereco?.referencia ?? undefined,
+    ...comanda.dadosEntregaNota,
+  };
 }
 
 /**
@@ -130,6 +220,16 @@ export function imprimirConta(db: SqliteDatabase, comandaId: number): Promise<Im
  * packages/db — que não pode depender de packages/printing — usando a chave
  * cadastrada em Configurações; sem chave cadastrada, o recibo sai sem QR.
  */
+export async function receberPagamento(db: SqliteDatabase, input: FecharComandaInput, usuarioId: number, aoFechar: (comandaId: number) => void = () => undefined): Promise<FechamentoComandaResultado> {
+  const resultado = fecharComanda(db, input, usuarioId);
+  aoFechar(resultado.comanda.id);
+  if (input.imprimirComprovante === true) {
+    try { resultado.impressao = await imprimirRecibo(db, resultado.comanda.id, resultado); }
+    catch (erro) { resultado.impressao = { impresso: false, mensagem: erro instanceof Error ? erro.message : "Falha ao imprimir comprovante." }; }
+  }
+  return resultado;
+}
+
 export function imprimirRecibo(
   db: SqliteDatabase,
   comandaId: number,
@@ -137,18 +237,21 @@ export function imprimirRecibo(
 ): Promise<ImprimirResultado> {
   const comanda = buscarComandaComItens(db, comandaId);
   const configPix = buscarConfiguracaoPix(db);
-
+  const valorPix = fechamento.pagamentos.filter((pagamento) => pagamento.forma === "pix").reduce((soma, pagamento) => soma + pagamento.valorCentavos, 0);
   const pixBRCode =
-    configPix.chave.trim().length > 0
+    valorPix > 0 && configPix.chave.trim().length > 0
       ? montarPixBRCode({
           chave: configPix.chave,
           nomeRecebedor: configPix.nomeRecebedor,
           cidade: configPix.cidade,
-          valorCentavos: fechamento.totalDevidoCentavos,
+          valorCentavos: valorPix,
         })
       : null;
 
-  return imprimir(db, "caixa", "recibo", comandaId, montarReciboFechamento(comanda, { ...fechamento, pixBRCode }));
+  return imprimir(db, "caixa", "recibo", comandaId, montarReciboFechamento(comanda, { ...fechamento, pixBRCode }, undefined, {
+    ...dadosClienteDelivery(db, comanda),
+    nomeRecebedorPix: configPix.nomeRecebedor,
+  }));
 }
 
 export function imprimirEntregador(
@@ -156,8 +259,23 @@ export function imprimirEntregador(
   comandaId: number,
   dados: DadosEntrega,
 ): Promise<ImprimirResultado> {
-  const comanda = buscarComandaComItens(db, comandaId);
-  return imprimir(db, "entrega", "entregador", comandaId, montarViaEntregador(comanda, dados));
+  const comanda = dados.taxaEntregaCentavos != null ? confirmarDadosEntrega(db, comandaId, dados) : buscarComandaComItens(db, comandaId);
+  const configPix = buscarConfiguracaoPix(db);
+  // Uma comanda já fechada não deve gerar outra cobrança na entrega.
+  const totalBase = dados.taxaEntregaCentavos != null ? comanda.totalCentavos : dados.valorAReceberCentavos;
+  const valorAReceberCentavos = comanda.status === "fechada" || dados.formaPagamento === "online" ? 0 : totalBase + (dados.formaPagamento === "credito" ? Math.round(totalBase * 0.05) : 0);
+  const pixBRCode = dados.formaPagamento === "pix" && configPix.chave.trim() && valorAReceberCentavos > 0
+    ? montarPixBRCode({ chave: configPix.chave, nomeRecebedor: configPix.nomeRecebedor, cidade: configPix.cidade, valorCentavos: valorAReceberCentavos })
+    : null;
+  return imprimir(db, "entrega", "entregador", comandaId, montarViaEntregador(comanda, {
+    ...dadosClienteDelivery(db, comanda),
+    ...dados,
+    totalPedidoCentavos: comanda.totalCentavos + (dados.formaPagamento === "credito" ? Math.round(comanda.totalCentavos * 0.05) : 0),
+    valorAReceberCentavos,
+    trocoParaCentavos: valorAReceberCentavos > 0 ? dados.trocoParaCentavos : undefined,
+    pixBRCode,
+    nomeRecebedorPix: configPix.nomeRecebedor,
+  }));
 }
 
 /** Relatório de fechamento de caixa (seção 5.6/7.1) — um job por sessão, não por comanda. */
@@ -169,8 +287,8 @@ export function imprimirRelatorioCaixa(db: SqliteDatabase, sessao: CaixaSessao):
 
 /** Fechamento do dia (seção 5.8) — diferente do fechamento de caixa: soma o dia calendário inteiro, não uma sessão. */
 export function imprimirFechamentoDoDia(db: SqliteDatabase, dataIso: string): Promise<ImprimirResultado> {
-  const fechamento = relatorioFechamentoDoDia(db, dataIso);
-  return imprimir(db, "caixa", "fechamento_dia", null, montarFechamentoDoDia(dataIso, fechamento));
+  const diario = relatorioDiario(db, dataIso);
+  return imprimir(db, "caixa", "fechamento_dia", null, montarFechamentoDoDia(dataIso, diario.vendas, undefined, diario));
 }
 
 /**
@@ -193,7 +311,7 @@ export function obterOuFixarIpFicha(db: SqliteDatabase): string | null {
  * fixado do caixa + porta do servidor + id da mesa), então o celular do
  * cliente não precisa de nenhuma configuração além de estar na mesma Wi-Fi.
  */
-export function imprimirFichaMesa(db: SqliteDatabase, mesaId: number): Promise<ImprimirResultado> {
+export function urlFichaMesa(db: SqliteDatabase, mesaId: number): string {
   const mesa = buscarMesaPorId(db, mesaId);
   if (!mesa) {
     throw new Error("Mesa não encontrada.");
@@ -207,13 +325,18 @@ export function imprimirFichaMesa(db: SqliteDatabase, mesaId: number): Promise<I
   }
 
   const porta = lerConfiguracaoOuPadrao(db, "server.port", "8420");
-  const url = `http://${ip}:${porta}/display/?tela=mesa&mesaId=${mesa.id}&numero=${mesa.numero}`;
+  return `http://${ip}:${porta}/display/?tela=mesa&mesaId=${mesa.id}&numero=${mesa.numero}&assinatura=${assinarMesa(db, mesa.id)}`;
+}
 
-  return imprimir(db, "caixa", "mesa_qr", null, montarFichaMesa(mesa, url));
+export function imprimirFichaMesa(db: SqliteDatabase, mesaId: number): Promise<ImprimirResultado> {
+  const mesa = buscarMesaPorId(db, mesaId);
+  if (!mesa) throw new Error("Mesa não encontrada.");
+  return imprimir(db, "caixa", "mesa_qr", null, montarFichaMesa(mesa, urlFichaMesa(db, mesaId)));
 }
 
 export async function reimprimirJob(db: SqliteDatabase, jobId: number): Promise<void> {
-  await enviarJob(db, jobId);
+  if (!buscarJobParaEnviar(db, jobId)) throw new Error("Impressão indisponível: o pedido pode ter sido excluído.");
+  if (!await enviarJob(db, jobId)) throw new Error("A impressora não confirmou o envio. Confira a fila de impressão.");
 }
 
 /**

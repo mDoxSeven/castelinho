@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type { FormaPagamento } from "@castelinho/shared";
 import { openDatabase } from "./database";
-import { abrirComanda } from "./repositories/comandas";
+import { abrirComanda, adicionarItemProduto, fecharComanda } from "./repositories/comandas";
 import {
   abrirCaixa,
   buscarCaixaAberta,
@@ -161,5 +161,40 @@ describe("caixa", () => {
     expect(resumo.totalVendidoCentavos).toBe(0);
     expect(resumo.numeroComandas).toBe(0);
     expect(resumo.totalPorForma).toEqual([]);
+  });
+});
+
+
+describe("fechamento com pagamentos confirmados", () => {
+  it("soma parcelas por forma, aplica crédito uma vez e não soma troco nem pedidos apenas previstos", () => {
+    const db = openDatabase(":memory:");
+    try {
+      const usuarioId = idDoAdministrador(db);
+      const caixa = abrirCaixa(db, 0, usuarioId);
+      const produto = db.prepare("SELECT id FROM produtos WHERE deleted_at IS NULL LIMIT 1").get() as {id: number};
+      const tamanho = db.prepare("SELECT id FROM tamanhos WHERE codigo='unico'").get() as {id: number};
+      const pedido = abrirComanda(db, {tipo: "balcao", usuarioAberturaId: usuarioId});
+      const item = adicionarItemProduto(db, {comandaId: pedido.id, produtoId: produto.id, tamanhoId: tamanho.id, criadoPorUsuarioId: usuarioId});
+      db.prepare("UPDATE comanda_itens SET preco_unitario_centavos=85800 WHERE id=?").run(item.id);
+      const fechado = fecharComanda(db, {comandaId: pedido.id, pagamentos: [
+        {forma: "credito", valorCentavos: 32000},
+        {forma: "debito", valorCentavos: 18600},
+        {forma: "fiado", valorCentavos: 13000},
+        {forma: "dinheiro", valorCentavos: 22200, valorRecebidoCentavos: 25000},
+      ]}, usuarioId);
+      const previsto = abrirComanda(db, {tipo: "balcao", usuarioAberturaId: usuarioId});
+      db.prepare("UPDATE comandas SET pagamento_previsto='dinheiro' WHERE id=?").run(previsto.id);
+      const resumo = calcularResumoVendasCaixa(db, caixa.id);
+      expect(fechado.totalDevidoCentavos).toBe(87400);
+      expect(resumo.totalVendidoCentavos).toBe(87400);
+      expect(resumo.totalPorForma).toEqual([
+        {forma:"credito", totalCentavos:33600}, {forma:"debito", totalCentavos:18600},
+        {forma:"dinheiro", totalCentavos:22200}, {forma:"fiado", totalCentavos:13000},
+      ]);
+      expect(resumo.numeroComandas).toBe(1);
+      expect(calcularValorEsperadoCaixa(db, caixa.id)).toBe(22200);
+      expect(() => fecharComanda(db, {comandaId:pedido.id, pagamentos:[{forma:"dinheiro",valorCentavos:85800}]}, usuarioId)).toThrow();
+      expect(calcularResumoVendasCaixa(db, caixa.id).totalVendidoCentavos).toBe(87400);
+    } finally { db.close(); }
   });
 });

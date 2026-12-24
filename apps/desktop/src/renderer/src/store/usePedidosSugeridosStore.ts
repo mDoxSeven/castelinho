@@ -1,13 +1,14 @@
 import { create } from "zustand";
-import type { AceitarPedidoSugeridoResultado, PedidoSugerido } from "@castelinho/shared";
+import type { AceitarPedidoSugeridoResultado, PedidoSugerido, Resultado } from "@castelinho/shared";
 import { conectarRealtime } from "../lib/shared-runtime";
+import { useSessionStore } from "./useSessionStore";
 
 interface PedidosSugeridosState {
   pendentes: PedidoSugerido[];
   iniciar: () => void;
   recarregar: () => void;
-  aceitar: (pedidoId: number) => Promise<AceitarPedidoSugeridoResultado | null>;
-  recusar: (pedidoId: number) => Promise<boolean>;
+  aceitar: (pedidoId: number) => Promise<Resultado<AceitarPedidoSugeridoResultado>>;
+  recusar: (pedidoId: number) => Promise<Resultado<void>>;
 }
 
 let iniciado = false;
@@ -22,13 +23,13 @@ export const usePedidosSugeridosStore = create<PedidosSugeridosState>((set, get)
   pendentes: [],
 
   iniciar() {
+    get().recarregar();
     if (iniciado) return;
     iniciado = true;
+    setInterval(() => get().recarregar(), 10_000);
 
-    get().recarregar();
-
-    window.castelinho.configuracoes.buscarServidor().then(({ porta }) => {
-      conectarRealtime(`ws://localhost:${porta}/ws`, {
+    window.castelinho.configuracoes.buscarServidor().then(({ porta, tokenRealtime }) => {
+      conectarRealtime(`ws://localhost:${porta}/ws?token=${encodeURIComponent(tokenRealtime)}`, {
         onConectado: () => get().recarregar(),
         onDesconectado: () => {},
         onEvento: (evento) => {
@@ -41,22 +42,23 @@ export const usePedidosSugeridosStore = create<PedidosSugeridosState>((set, get)
           }
         },
       });
-    });
+    }).catch(() => {});
   },
 
   recarregar() {
-    window.castelinho.pedidosSugeridos.listarPendentes().then((pendentes) => set({ pendentes }));
+    if (!useSessionStore.getState().usuario) return;
+    window.castelinho.pedidosSugeridos.listarPendentes().then((pendentes) => set({ pendentes })).catch(() => {});
   },
 
   async aceitar(pedidoId) {
     const resultado = await window.castelinho.pedidosSugeridos.aceitar(pedidoId);
     get().recarregar();
-    return resultado.ok ? resultado.dado : null;
+    return resultado;
   },
 
   async recusar(pedidoId) {
     const resultado = await window.castelinho.pedidosSugeridos.recusar(pedidoId);
     get().recarregar();
-    return resultado.ok;
+    return resultado;
   },
 }));
